@@ -234,3 +234,102 @@ dnssd.device = dnssd.Device(
 
     ],
 )
+
+# USB device descriptor
+usb.device = usb.DeviceDescriptor(
+    bcdUSB = '2.0',
+    Speed = 3,
+    bDeviceClass = 0,
+    bDeviceSubClass = 0,
+    bDeviceProtocol = 0,
+    bMaxPacketSize = 64,
+    idVendor = 0x1d6b,
+    idProduct = 0xee10,
+    bcdDevice = '0.0',
+    iManufacturer = 'OpenPrinting',
+    iProduct = 'IPP Scanner',
+    iSerialNumber = 'SN-271828182845',
+    Configurations = [
+        usb.ConfigurationDescriptor(
+            bConfigurationValue = 1,
+            iConfiguration = '',
+            bmAttributes = 192,
+            bMaxPower = 1,
+            Interfaces = [
+                usb.Interface(
+                    bInterfaceNumber = 0,
+                    AltSettings = [
+                        usb.InterfaceDescriptor(
+                            bInterfaceClass = 7,
+                            bInterfaceSubClass = 1,
+                            bInterfaceProtocol = 4,
+                            bAlternateSetting = 0,
+                            iInterface = 'IPP scanner',
+                            Endpoints = [
+                                usb.EndpointDescriptor(
+                                    Type = usb.OUT,
+                                    bmAttributes = 2,
+                                    wMaxPacketSize = 512,
+                                ),
+                                usb.EndpointDescriptor(
+                                    Type = usb.IN,
+                                    bmAttributes = 2,
+                                    wMaxPacketSize = 512,
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                usb.Interface(
+                    bInterfaceNumber = 1,
+                    AltSettings = [
+                        usb.InterfaceDescriptor(
+                            bInterfaceClass = 7,
+                            bInterfaceSubClass = 1,
+                            bInterfaceProtocol = 4,
+                            bAlternateSetting = 0,
+                            iInterface = 'IPP scanner',
+                            Endpoints = [
+                                usb.EndpointDescriptor(
+                                    Type = usb.OUT,
+                                    bmAttributes = 2,
+                                    wMaxPacketSize = 512,
+                                ),
+                                usb.EndpointDescriptor(
+                                    Type = usb.IN,
+                                    bmAttributes = 2,
+                                    wMaxPacketSize = 512,
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+                usb.Interface(
+                    bInterfaceNumber = 2,
+                    AltSettings = [
+                        usb.InterfaceDescriptor(
+                            bInterfaceClass = 7,
+                            bInterfaceSubClass = 1,
+                            bInterfaceProtocol = 4,
+                            bAlternateSetting = 0,
+                            iInterface = 'IPP scanner',
+                            Endpoints = [
+                                usb.EndpointDescriptor(
+                                    Type = usb.OUT,
+                                    bmAttributes = 2,
+                                    wMaxPacketSize = 512,
+                                ),
+                                usb.EndpointDescriptor(
+                                    Type = usb.IN,
+                                    bmAttributes = 2,
+                                    wMaxPacketSize = 512,
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    ],
+)
+
