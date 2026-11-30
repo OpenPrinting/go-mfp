@@ -9,6 +9,7 @@
 package cups
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -49,11 +50,12 @@ func (c *Client) PrinterURI(name string) string {
 }
 
 // CUPSAddModifyPrinter adds or modifies the specified print queue.
+// An empty ppd means no PPD file is supplied.
 func (c *Client) CUPSAddModifyPrinter(
 	ctx context.Context,
 	printerURI string,
 	attrs *ipp.CUPSPrinterAttributes,
-	ppd io.Reader,
+	ppd []byte,
 ) error {
 	if printerURI == "" {
 		return fmt.Errorf("printer-uri is required")
@@ -64,7 +66,9 @@ func (c *Client) CUPSAddModifyPrinter(
 		PrinterURI:    printerURI,
 		Printer:       attrs,
 	}
-	rq.Body = ppd
+	if len(ppd) != 0 {
+		rq.Body = bytes.NewReader(ppd)
+	}
 
 	rsp := &ipp.CUPSAddModifyPrinterResponse{}
 
