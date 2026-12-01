@@ -79,13 +79,7 @@ func (c *Client) CUPSAddModifyPrinter(
 	defer rsp.Body.Close()
 
 	if rsp.Status != goipp.StatusOk {
-		return &ipp.ErrIPP{
-			Version:       rsp.Version,
-			RequestID:     rsp.RequestID,
-			Op:            rq.GetOp(),
-			Status:        rsp.Status,
-			StatusMessage: rsp.StatusMessage,
-		}
+		return fmt.Errorf("IPP: %s", rsp.Status)
 	}
 
 	return nil
