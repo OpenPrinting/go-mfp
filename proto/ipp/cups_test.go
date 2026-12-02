@@ -65,7 +65,7 @@ func TestCupsRequests(t *testing.T) {
 			rq: &CUPSAddModifyPrinterRequest{
 				RequestHeader: hdr,
 				PrinterURI:    "ipp://localhost/printers/TestPrinter",
-				Printer: &CUPSPrinterAttributes{
+				Printer: &CUPSPrinterConfiguration{
 					PrinterOrganization: []string{"Example"},
 					PrinterIsShared:     optional.New(false),
 				},

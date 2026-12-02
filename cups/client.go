@@ -54,7 +54,7 @@ func (c *Client) PrinterURI(name string) string {
 func (c *Client) CUPSAddModifyPrinter(
 	ctx context.Context,
 	printerURI string,
-	attrs *ipp.CUPSPrinterAttributes,
+	attrs *ipp.CUPSPrinterConfiguration,
 	ppd []byte,
 ) error {
 	if printerURI == "" {

@@ -202,7 +202,7 @@ func TestIppCodecStandardTypes(t *testing.T) {
 		&CUPSGetPPDsResponse{},
 		&CUPSGetPrintersRequest{},
 		&CUPSGetPrintersResponse{},
-		&CUPSPrinterAttributes{},
+		&CUPSPrinterConfiguration{},
 
 		&CreateJobRequest{},
 		&CreateJobResponse{},

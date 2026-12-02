@@ -196,8 +196,8 @@ type (
 		PrinterURI         string               `ipp:"printer-uri"`
 		RequestingUserName optional.Val[string] `ipp:"requesting-user-name"`
 
-		// Printer attributes.
-		Printer *CUPSPrinterAttributes
+		// Printer configuration.
+		Printer *CUPSPrinterConfiguration
 	}
 
 	// CUPSAddModifyPrinterResponse is the CUPS-Add-Modify-Printer response.
@@ -207,9 +207,10 @@ type (
 		OperationGroup
 	}
 
-	// CUPSPrinterAttributes is the subset of [PrinterAttributes] that
-	// can be used for the [CUPSAddModifyPrinterRequest].
-	CUPSPrinterAttributes struct {
+	// CUPSPrinterConfiguration is the subset of [PrinterAttributes]
+	// that can be used for configuring the printer with the
+	// [CUPSAddModifyPrinterRequest].
+	CUPSPrinterConfiguration struct {
 		ObjectRawAttrs
 
 		PrinterDescriptionGroup
@@ -830,7 +831,7 @@ func (rq *CUPSAddModifyPrinterRequest) Decode(
 	}
 
 	if len(msg.Printer) != 0 {
-		rq.Printer = &CUPSPrinterAttributes{}
+		rq.Printer = &CUPSPrinterConfiguration{}
 		err := dec.Decode(rq.Printer, msg.Printer)
 		if err != nil {
 			return err
