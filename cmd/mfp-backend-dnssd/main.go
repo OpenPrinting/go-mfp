@@ -84,34 +84,6 @@ func main() {
 	}
 }
 
-// servicesContainsType reports if there is a service of the
-// specified type within a slice of services.
-func servicesContainsType(services []*avahi.Service, t string) bool {
-	for _, svc := range services {
-		if svc.SvcType == t {
-			return true
-		}
-	}
-
-	return false
-}
-
-// servicesDropInactive removes services of the particular type from
-// the list.
-//
-// The list is updated in place.
-func servicesDropType(services []*avahi.Service, t string) []*avahi.Service {
-	cnt := 0
-	for _, svc := range services {
-		if svc.SvcType != t {
-			services[cnt] = svc
-			cnt++
-		}
-	}
-
-	return services[:cnt]
-}
-
 // servicesClassify group services by instance name
 // and returns a slice of devices.
 func servicesClassify(services []*avahi.Service) []device {
@@ -133,11 +105,6 @@ func servicesClassify(services []*avahi.Service) []device {
 	devices := make([]device, 0, len(byname))
 	for name, services := range byname {
 		dev := device{name, services}
-		if servicesContainsType(dev.Services, "_ipps._tcp") {
-			dev.Services = servicesDropType(dev.Services,
-				"_ipp._tcp")
-		}
-
 		devices = append(devices, dev)
 	}
 
