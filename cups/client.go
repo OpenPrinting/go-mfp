@@ -328,3 +328,98 @@ func (c *Client) DisablePrinter(ctx context.Context, printerURI string) error {
 
 	return nil
 }
+
+// GetCUPSPrinterConfiguration returns the administrative configuration
+// and PPD file for the specified printer. If no PPD exists, ppd is nil.
+func (c *Client) GetCUPSPrinterConfiguration(ctx context.Context,
+	printerURI string) (configuration *ipp.CUPSPrinterConfiguration,
+	ppd []byte, err error) {
+
+	if printerURI == "" {
+		return nil, nil, fmt.Errorf("printer-uri is required")
+	}
+
+	rq := &ipp.GetPrinterAttributesRequest{
+		RequestHeader:       ipp.DefaultRequestHeader,
+		PrinterURI:          printerURI,
+		RequestedAttributes: []string{ipp.GetPrinterAttributesAll},
+	}
+	rsp := &cupsPrinterConfigurationResponse{}
+	err = c.IPPClient.Do(ctx, rq, rsp)
+	if err != nil {
+		return nil, nil, err
+	}
+	if rsp.Status != goipp.StatusOk {
+		return nil, nil, fmt.Errorf("IPP: %s", rsp.Status)
+	}
+
+	client := c.IPPClient
+	for redirects := 0; redirects < 10; redirects++ {
+		ppdRequest := &ipp.CUPSGetPPDRequest{
+			RequestHeader: ipp.DefaultRequestHeader,
+			PrinterURI:    optional.New(printerURI),
+		}
+		ppdResponse := &ipp.CUPSGetPPDResponse{}
+		err = client.DoWithBody(ctx, ppdRequest, ppdResponse)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		if ppdResponse.Status == goipp.StatusOk {
+			ppd, err = io.ReadAll(ppdResponse.Body)
+			ppdResponse.Body.Close()
+			if err != nil {
+				return nil, nil, err
+			}
+			return rsp.Printer, ppd, nil
+		}
+		ppdResponse.Body.Close()
+
+		switch ppdResponse.Status {
+		case goipp.StatusErrorNotFound:
+			return rsp.Printer, nil, nil
+		case goipp.StatusCupsSeeOther:
+			printerURI = optional.Get(ppdResponse.PrinterURI)
+			u, parseErr := url.ParseRequestURI(printerURI)
+			if parseErr != nil {
+				return nil, nil, fmt.Errorf("invalid PPD printer-uri %q: %w", printerURI, parseErr)
+			}
+			client = &ipp.Client{URL: u, HTTPClient: c.IPPClient.HTTPClient}
+		default:
+			return nil, nil, fmt.Errorf("IPP: %s", ppdResponse.Status)
+		}
+	}
+
+	return nil, nil, fmt.Errorf("too many PPD redirects")
+}
+
+// cupsPrinterConfigurationResponse decodes printer configuration from
+// a Get-Printer-Attributes response.
+type cupsPrinterConfigurationResponse struct {
+	ipp.GetPrinterAttributesResponse
+	Printer *ipp.CUPSPrinterConfiguration
+}
+
+// Decode decodes a Get-Printer-Attributes reply into printer configuration.
+func (rsp *cupsPrinterConfigurationResponse) Decode(
+	msg *goipp.Message, opt *ipp.DecoderOptions) error {
+
+	rsp.Version = msg.Version
+	rsp.RequestID = msg.RequestID
+	rsp.Status = goipp.Status(msg.Code)
+
+	dec := ipp.NewDecoder(opt)
+	defer dec.Free()
+	if err := dec.Decode(&rsp.GetPrinterAttributesResponse, msg.Operation); err != nil {
+		return err
+	}
+	if rsp.Status != goipp.StatusOk {
+		return nil
+	}
+	if len(msg.Printer) == 0 {
+		return fmt.Errorf("missed printer attributes in response")
+	}
+
+	rsp.Printer = &ipp.CUPSPrinterConfiguration{}
+	return dec.Decode(rsp.Printer, msg.Printer)
+}
