@@ -421,12 +421,8 @@ func (srv *Server) controlClassSpecific(dev *Device,
 		return nil, syscall.EPIPE
 	}
 
-	// Check interface class and protocol
-	if alt.BInterfaceClass != 7 || alt.BInterfaceSubClass != 1 {
-		return nil, syscall.EPIPE
-	}
-
-	if alt.BInterfaceProtocol != 1 && alt.BInterfaceProtocol != 2 {
+	// Only legacy printer interfaces handle printer class requests
+	if !alt.EffectiveFunction().IsPrinter() {
 		return nil, syscall.EPIPE
 	}
 

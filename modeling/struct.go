@@ -56,6 +56,15 @@ func structExport(py *cpython.Python,
 
 		// Obtain and normalize field value
 		f := v.FieldByName(fld.Name)
+
+		// usb.InterfaceFunction is the emulation hint, not a part
+		// of the real USB descriptor. Export it only when it is
+		// explicitly set, so models of the regular devices remain
+		// unaffected.
+		if f.Type() == reflect.TypeOf(usb.FunctionDefault) && f.IsZero() {
+			continue
+		}
+
 		switch f.Kind() {
 		case reflect.Slice:
 			// Skip nil slices
@@ -161,6 +170,9 @@ func structExportValue(py *cpython.Python,
 		case usb.EndpointOut:
 			return py.Eval("usb.OUT")
 		}
+
+	case usb.InterfaceFunction:
+		return py.Eval("usb." + v.String())
 
 	// fmt.Stringer becomes Python string
 	case fmt.Stringer:
@@ -427,6 +439,20 @@ func structImportValueInt(obj *cpython.Object,
 		}
 
 		return err
+
+	case usb.InterfaceFunction:
+		s, err := obj.Str()
+		if err != nil {
+			return err
+		}
+
+		f, ok := usb.DecodeInterfaceFunction(s)
+		if !ok {
+			return errPy2Go(obj, v)
+		}
+
+		v.Set(reflect.ValueOf(f))
+		return nil
 
 	// other types
 	case uuid.UUID:

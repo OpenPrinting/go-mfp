@@ -23,30 +23,31 @@ import (
 // NewPrinter creates the new USBIP virtual printer.
 //
 // It forwards the IPP over USB requests to the provided
-// [http.Handler] and legacy 7/1/1 and 7/1/2 print requests
-// to the provided [ieee1284.Printer]s.
+// [http.Handler] and legacy unidirectional and bidirectional
+// print requests to the provided [ieee1284.Printer]s.
+//
+// Interfaces are classified by their function (see
+// [usb.InterfaceDescriptor.EffectiveFunction]), so devices that
+// use non-standard Class/SubClass/Protocol combinations for the
+// standard functions are supported as well.
 func NewPrinter(ctx context.Context,
 	desc usb.DeviceDescriptor,
 	handler http.Handler,
 	printers []*ieee1284.Printer) (*Device, error) {
 
 	// Validate things
-	match711 := usb.ClassID{Class: 7, SubClass: 1, Protocol: 1}
-	match712 := usb.ClassID{Class: 7, SubClass: 1, Protocol: 2}
-	match714 := usb.ClassID{Class: 7, SubClass: 1, Protocol: 4}
+	cntLegacy := desc.CntFunction(usb.FunctionPrinterUnidir) +
+		desc.CntFunction(usb.FunctionPrinterBidir)
+	cntIPPUSB := desc.CntFunction(usb.FunctionIPPUSB)
 
-	cnt711 := desc.CntMatch(match711)
-	cnt712 := desc.CntMatch(match712)
-	cnt714 := desc.CntMatch(match714)
-
-	if cnt711+cnt712 > len(printers) {
-		err := fmt.Errorf("not enough ieee1284.Printer (wand %d have %d)",
-			cnt711+cnt712, len(printers))
+	if cntLegacy > len(printers) {
+		err := fmt.Errorf("not enough ieee1284.Printer (want %d have %d)",
+			cntLegacy, len(printers))
 		return nil, err
 	}
 
-	if cnt714 > 9 && handler == nil {
-		err := errors.New("device has 7/1/4 interface but handler not provided")
+	if cntIPPUSB > 0 && handler == nil {
+		err := errors.New("device has IPP over USB interface but handler not provided")
 		return nil, err
 	}
 
@@ -57,9 +58,9 @@ func NewPrinter(ctx context.Context,
 	}
 
 	// Initialize I/O on IEEE-1284 interfaces
-	if cnt711+cnt712 > 0 {
+	if cntLegacy > 0 {
 		match := func(alt usb.InterfaceDescriptor) bool {
-			return alt.Match(match711) || alt.Match(match712)
+			return alt.EffectiveFunction().IsPrinter()
 		}
 
 		endpointsByInterface := dev.EndpointsByFunc(match)
@@ -73,10 +74,10 @@ func NewPrinter(ctx context.Context,
 
 	// IPP over USB is the HTTP-based protocol.
 	// Create HTTP server on a top of the USB device endpoints.
-	if cnt714 > 0 {
+	if cntIPPUSB > 0 {
 		srv := transport.NewServer(ctx, nil, handler)
 
-		endpointsByInterface := dev.EndpointsByClassID(match714)
+		endpointsByInterface := dev.EndpointsByFunction(usb.FunctionIPPUSB)
 		pairs := []EndpointPair{}
 
 		for _, endpoints := range endpointsByInterface {

@@ -280,6 +280,18 @@ func (desc DeviceDescriptor) CntMatch(id ClassID) int {
 	return cnt
 }
 
+// CntFunction returns count of [InterfaceDescriptor]s (alternate settings)
+// in the DeviceDescriptor that implement the [InterfaceFunction].
+//
+// See [InterfaceDescriptor.EffectiveFunction] for details.
+func (desc DeviceDescriptor) CntFunction(f InterfaceFunction) int {
+	cnt := 0
+	for _, conf := range desc.Configurations {
+		cnt += conf.CntFunction(f)
+	}
+	return cnt
+}
+
 // ConfigurationDescriptor represents the USB configuration descriptor.
 type ConfigurationDescriptor struct {
 	BConfigurationValue uint8          // Identifier of this configuration
@@ -295,6 +307,16 @@ func (conf ConfigurationDescriptor) CntMatch(id ClassID) int {
 	cnt := 0
 	for _, iff := range conf.Interfaces {
 		cnt += iff.CntMatch(id)
+	}
+	return cnt
+}
+
+// CntFunction returns count of [InterfaceDescriptor]s (alternate settings)
+// in the ConfigurationDescriptor that implement the [InterfaceFunction].
+func (conf ConfigurationDescriptor) CntFunction(f InterfaceFunction) int {
+	cnt := 0
+	for _, iff := range conf.Interfaces {
+		cnt += iff.CntFunction(f)
 	}
 	return cnt
 }
@@ -328,7 +350,25 @@ func (iff Interface) CntMatch(id ClassID) int {
 	return cnt
 }
 
+// CntFunction returns count of [InterfaceDescriptor]s (alternate settings)
+// that implement the [InterfaceFunction].
+func (iff Interface) CntFunction(f InterfaceFunction) int {
+	cnt := 0
+	for _, alt := range iff.AltSettings {
+		if alt.EffectiveFunction() == f {
+			cnt++
+		}
+	}
+	return cnt
+}
+
 // InterfaceDescriptor represents the USB interface descriptor.
+//
+// The Function field is not a part of the USB descriptor and
+// is not visible to the USB host. It allows to explicitly
+// specify the interface function, if the device uses
+// non-standard Class/SubClass/Protocol combination for
+// the standard function (see [InterfaceFunction] for details).
 type InterfaceDescriptor struct {
 	BInterfaceClass    uint8                // Interface class
 	BInterfaceSubClass uint8                // Interface subclass
@@ -336,14 +376,34 @@ type InterfaceDescriptor struct {
 	BAlternateSetting  uint8                // This alt setting identifier
 	IInterface         string               // Interface description
 	IEEE1284DeviceID   string               // IEEE-1284 Device ID
+	Function           InterfaceFunction    // Function override
 	Endpoints          []EndpointDescriptor // Interface endpoints
+}
+
+// ClassID returns the interface's Class/SubClass/Protocol
+// combination as [ClassID].
+func (alt InterfaceDescriptor) ClassID() ClassID {
+	return ClassID{
+		Class:    alt.BInterfaceClass,
+		SubClass: alt.BInterfaceSubClass,
+		Protocol: alt.BInterfaceProtocol,
+	}
 }
 
 // Match reports if InterfaceDescriptor matches the [ClassID].
 func (alt InterfaceDescriptor) Match(id ClassID) bool {
-	return alt.BInterfaceClass == id.Class &&
-		alt.BInterfaceSubClass == id.SubClass &&
-		alt.BInterfaceProtocol == id.Protocol
+	return alt.ClassID() == id
+}
+
+// EffectiveFunction returns the [InterfaceFunction] of the interface.
+//
+// If Function is explicitly set, it is returned as is. Otherwise,
+// the function is implied by the interface Class/SubClass/Protocol.
+func (alt InterfaceDescriptor) EffectiveFunction() InterfaceFunction {
+	if alt.Function != FunctionDefault {
+		return alt.Function
+	}
+	return alt.ClassID().Function()
 }
 
 // EndpointDescriptor represents the USB endpoint descriptor.
