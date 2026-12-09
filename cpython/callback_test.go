@@ -238,6 +238,28 @@ func TestCallbackRoundTripArguments(t *testing.T) {
 	}
 }
 
+func TestCallbackRoundTripSupportedArgumentTypes(t *testing.T) {
+	py, err := NewPython()
+	assert.NoError(err)
+	defer py.Close()
+
+	obj := py.NewObject(func(flag bool, signed int8, unsigned uint16, decimal float32, number complex128, label string, data []byte) string {
+		return fmt.Sprintf("%t|%d|%d|%.1f|%.1f%+.1fi|%s|%s", flag, signed, unsigned, decimal, real(number), imag(number), label, data)
+	})
+	assert.NoError(obj.Err())
+	assert.NoError(obj.Save("go_all_arg_types"))
+
+	ret := py.Eval(`go_all_arg_types(True, -8, 9, 1.5, 2+3j, "ok", b"bytes")`)
+	if err = ret.Err(); err != nil {
+		t.Fatalf("callback supported argument types: %s", err)
+	}
+	got, err := ret.Unicode()
+	want := "true|-8|9|1.5|2.0+3.0i|ok|bytes"
+	if err != nil || got != want {
+		t.Errorf("callback argument conversion: got %q, err %v; want %q", got, err, want)
+	}
+}
+
 func TestCallbackArgumentErrors(t *testing.T) {
 	py, err := NewPython()
 	assert.NoError(err)
