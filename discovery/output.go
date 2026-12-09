@@ -197,5 +197,13 @@ func (out *output) mergeUnitGrousByUUID(groups []unitgroup) []unitgroup {
 		}
 	}
 
+	// Groups without a UUID are not indexed in byUUID, but still
+	// represent discovered devices and must remain in the output.
+	for idx, grp := range groups {
+		if consumed.TestAndAdd(idx) {
+			result = append(result, grp)
+		}
+	}
+
 	return result
 }
