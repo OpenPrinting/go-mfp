@@ -10,6 +10,7 @@ package modeling
 
 import (
 	"bytes"
+	_ "embed" // For go:embed to work
 	"strings"
 	"testing"
 
@@ -18,10 +19,20 @@ import (
 	"github.com/OpenPrinting/go-mfp/proto/usb"
 )
 
-// TestUSBInterfaceFunction tests the Model.Write/Model.Read round trip
+// Example models are embedded at build time, as tests may not
+// have access to the source tree at runtime (outside of testdata).
+var (
+	//go:embed examples/HP-LaserJet-M402dn.py
+	testModelHPLaserJetM402dn string
+
+	//go:embed examples/HP-LaserJet-MFP-M426fdn.py
+	testModelHPLaserJetMFPM426fdn string
+)
+
+// TestUSBFunction tests the Model.Write/Model.Read round trip
 // of the usb.InterfaceDescriptor.Function field.
-func TestUSBInterfaceFunction(t *testing.T) {
-	iff := func(cls, sub, proto uint8, f usb.InterfaceFunction) usb.Interface {
+func TestUSBFunction(t *testing.T) {
+	iff := func(cls, sub, proto uint8, f usb.ClassID) usb.Interface {
 		return usb.Interface{AltSettings: []usb.InterfaceDescriptor{{
 			BInterfaceClass:    cls,
 			BInterfaceSubClass: sub,
@@ -35,11 +46,9 @@ func TestUSBInterfaceFunction(t *testing.T) {
 		Configurations: []usb.ConfigurationDescriptor{{
 			BConfigurationValue: 1,
 			Interfaces: []usb.Interface{
-				iff(7, 1, 2, usb.FunctionDefault),
-				iff(255, 9, 1, usb.FunctionIPPUSB),
-				iff(255, 1, 1, usb.FunctionPrinterUnidir),
-				iff(255, 2, 2, usb.FunctionPrinterBidir),
-				iff(7, 1, 4, usb.FunctionOther),
+				iff(7, 1, 2, usb.ClassID{}),
+				iff(255, 9, 1, usb.ClassID{Class: 7, SubClass: 1, Protocol: 4}),
+				iff(255, 2, 2, usb.ClassID{Class: 7, SubClass: 1, Protocol: 2}),
 			},
 		}},
 	}
@@ -57,16 +66,14 @@ func TestUSBInterfaceFunction(t *testing.T) {
 
 	// Function must be written only when explicitly set
 	text := buf.String()
-	if n := strings.Count(text, "Function = "); n != 4 {
-		t.Errorf("Model.Write: expected 4 Function entries, "+
+	if n := strings.Count(text, "Function = "); n != 2 {
+		t.Errorf("Model.Write: expected 2 Function entries, "+
 			"present %d:\n%s", n, text)
 	}
 
 	for _, s := range []string{
-		"Function = usb.IPP_USB",
-		"Function = usb.PRINTER_UNIDIR",
-		"Function = usb.PRINTER_BIDIR",
-		"Function = usb.OTHER",
+		"Function = usb.Class(7, 1, 4)",
+		"Function = usb.Class(7, 1, 2)",
 	} {
 		if !strings.Contains(text, s) {
 			t.Errorf("Model.Write: missed %q:\n%s", s, text)
@@ -89,17 +96,26 @@ func TestUSBInterfaceFunction(t *testing.T) {
 	}
 }
 
-// TestUSBInterfaceFunctionErrors tests decoding errors of the
+// TestUSBFunctionSyntax tests accepted and rejected forms of the
 // usb.InterfaceDescriptor.Function field.
-func TestUSBInterfaceFunctionErrors(t *testing.T) {
+func TestUSBFunctionSyntax(t *testing.T) {
+	ipp := usb.ClassID{Class: 7, SubClass: 1, Protocol: 4}
+
 	tests := []struct {
 		function string
+		want     usb.ClassID
 		err      string
 	}{
-		{"usb.IN", "can't convert"},
-		{"'IPP_USB'", ""},
-		{"'ipp_usb'", "can't convert"},
-		{"1", "can't convert"},
+		{function: "usb.Class(7, 1, 4)", want: ipp},
+		{function: "(7, 1, 4)", want: ipp},
+		{function: "[7, 1, 4]", want: ipp},
+		{function: "(7, 1)", err: "expected 3 items"},
+		{function: "(7, 1, 4, 0)", err: "expected 3 items"},
+		{function: "(7, 1, 256)", err: "range 0...255"},
+		{function: "(7, 1, -1)", err: "range 0...255"},
+		{function: "(7, 1, 'x')", err: "range 0...255"},
+		{function: "'714'", err: "can't convert"},
+		{function: "714", err: "can't convert"},
 	}
 
 	for _, test := range tests {
@@ -119,18 +135,29 @@ func TestUSBInterfaceFunctionErrors(t *testing.T) {
 		assert.NoError(err)
 
 		err = model.Read("test", strings.NewReader(src))
+		desc := model.GetUSBDeviceDescriptor()
 		model.Close()
 
 		switch {
 		case test.err == "" && err != nil:
 			t.Errorf("Function = %s: unexpected error: %s",
 				test.function, err)
+
 		case test.err != "" && err == nil:
 			t.Errorf("Function = %s: error expected", test.function)
+
 		case test.err != "" && !strings.Contains(err.Error(), test.err):
 			t.Errorf("Function = %s: error mismatch:\n"+
 				"expected: %s\npresent:  %s",
 				test.function, test.err, err)
+
+		case test.err == "":
+			got := desc.Configurations[0].Interfaces[0].
+				AltSettings[0].Function
+			if got != test.want {
+				t.Errorf("Function = %s: expected %v, present %v",
+					test.function, test.want, got)
+			}
 		}
 	}
 }
@@ -139,38 +166,36 @@ func TestUSBInterfaceFunctionErrors(t *testing.T) {
 // IPP over USB at the vendor-specific 255/9/1 interfaces, are
 // properly decoded.
 func TestUSBExamplesHP(t *testing.T) {
-	examples := []string{
-		"examples/HP-LaserJet-M402dn.py",
-		"examples/HP-LaserJet-MFP-M426fdn.py",
+	examples := []struct {
+		name, src string
+	}{
+		{"HP-LaserJet-M402dn.py", testModelHPLaserJetM402dn},
+		{"HP-LaserJet-MFP-M426fdn.py", testModelHPLaserJetMFPM426fdn},
 	}
 
-	for _, file := range examples {
+	ipp := usb.ClassID{Class: 7, SubClass: 1, Protocol: 4}
+
+	for _, ex := range examples {
 		model, err := NewModel()
 		assert.NoError(err)
 
-		err = model.Load(file)
-		if err != nil {
-			model.Close()
-			t.Errorf("%s: %s", file, err)
-			continue
-		}
-
+		err = model.Read(ex.name, strings.NewReader(ex.src))
 		desc := model.GetUSBDeviceDescriptor()
 		model.Close()
 
-		if desc == nil {
-			t.Errorf("%s: missed USB Device Descriptor", file)
+		if err != nil {
+			t.Errorf("%s: %s", ex.name, err)
 			continue
 		}
 
-		if n := desc.CntFunction(usb.FunctionIPPUSB); n != 2 {
-			t.Errorf("%s: expected 2 IPP over USB interfaces, "+
-				"present %d", file, n)
+		if desc == nil {
+			t.Errorf("%s: missed USB Device Descriptor", ex.name)
+			continue
 		}
 
-		if n := desc.CntMatch(usb.ClassIDIPPUSB); n != 0 {
-			t.Errorf("%s: unexpected 7/1/4 interfaces: %d",
-				file, n)
+		if n := desc.CntMatch(ipp); n != 2 {
+			t.Errorf("%s: expected 2 IPP over USB interfaces, "+
+				"present %d", ex.name, n)
 		}
 	}
 }

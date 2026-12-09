@@ -214,22 +214,6 @@ func (dev *Device) EndpointsByClassID(id usb.ClassID) [][]*Endpoint {
 	return dev.EndpointsByFunc(match)
 }
 
-// EndpointsByFunction returns all device endpoints that belong to the
-// interfaces, implementing the specified [usb.InterfaceFunction].
-//
-// See [usb.InterfaceDescriptor.EffectiveFunction] for details.
-//
-// Returned endpoints are grouped by [InterfaceDescriptor] they belong
-// to (i.e., for each InterfaceDescriptor, a small slice of endpoins
-// is returned).
-func (dev *Device) EndpointsByFunction(f usb.InterfaceFunction) [][]*Endpoint {
-	match := func(alt usb.InterfaceDescriptor) bool {
-		return alt.EffectiveFunction() == f
-	}
-
-	return dev.EndpointsByFunc(match)
-}
-
 // EndpointsByClass returns all device endpoints that belongs to the
 // device interfaces with the specified class/subclass/protocol combination.
 //
@@ -241,9 +225,13 @@ func (dev *Device) EndpointsByClass(class, subclass, proto uint8) []*Endpoint {
 	for confno, conf := range dev.Descriptor.Configurations {
 		for iffno, iff := range conf.Interfaces {
 			for altno, alt := range iff.AltSettings {
-				if class == alt.BInterfaceClass &&
-					subclass == alt.BInterfaceSubClass &&
-					proto == alt.BInterfaceProtocol {
+				id := usb.ClassID{
+					Class:    class,
+					SubClass: subclass,
+					Protocol: proto,
+				}
+
+				if alt.Match(id) {
 
 					endpoints := dev.endpointsTree[confno][iffno][altno]
 					found = append(found, endpoints...)

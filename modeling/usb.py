@@ -19,29 +19,29 @@ class EndpointDescriptor(collection): pass
 class IN(keyword): pass
 class OUT(keyword): pass
 
-# Interface functions, for InterfaceDescriptor.Function.
+# Class is the USB Class/SubClass/Protocol combination.
 #
-# Normally, the interface function is implied by its
-# bInterfaceClass/bInterfaceSubClass/bInterfaceProtocol
-# combination, and Function doesn't need to be specified.
-#
-# But some devices use non-standard combinations for the standard
-# functions. For example, some HP printers implement IPP over USB
-# at the vendor-specific 255/9/1 interfaces. Function allows to
-# tell the simulator how such interfaces should be treated:
+# It is used by InterfaceDescriptor.Function, when the device implements
+# a standard function at the interface with non-standard class codes.
+# For example, some HP printers implement IPP over USB (normally 7/1/4)
+# at the vendor-specific 255/9/1 interfaces:
 #
 #   usb.InterfaceDescriptor(
-#       bInterfaceClass = 255,
+#       bInterfaceClass = 255,      # This is what the USB host sees
 #       bInterfaceSubClass = 9,
 #       bInterfaceProtocol = 1,
-#       Function = usb.IPP_USB,
+#       Function = usb.Class(7, 1, 4), # This is how simulator treats it
 #       ...
 #   )
-class DEFAULT(keyword): pass        # Implied by Class/SubClass/Protocol
-class OTHER(keyword): pass          # Not handled by the simulator
-class PRINTER_UNIDIR(keyword): pass # Unidirectional printer, as 7/1/1
-class PRINTER_BIDIR(keyword): pass  # Bidirectional printer, as 7/1/2
-class IPP_USB(keyword): pass        # IPP over USB, as 7/1/4
+#
+# Function is not sent to the USB host. A plain tuple, (7, 1, 4),
+# is accepted as well.
+class Class(tuple):
+    def __new__(cls, Class: int, SubClass: int, Protocol: int):
+        return super().__new__(cls, (Class, SubClass, Protocol))
+
+    def __repr__(self):
+        return "usb.Class(%d, %d, %d)" % self
 
 # device is the model-settable variable that defines the
 # USB device parameters.

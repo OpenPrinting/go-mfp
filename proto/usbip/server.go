@@ -421,8 +421,14 @@ func (srv *Server) controlClassSpecific(dev *Device,
 		return nil, syscall.EPIPE
 	}
 
-	// Only legacy printer interfaces handle printer class requests
-	if !alt.EffectiveFunction().IsPrinter() {
+	// Check interface class and protocol. Class override, if any,
+	// is taken into account.
+	id := alt.EffectiveClassID()
+	if id.Class != 7 || id.SubClass != 1 {
+		return nil, syscall.EPIPE
+	}
+
+	if id.Protocol != 1 && id.Protocol != 2 {
 		return nil, syscall.EPIPE
 	}
 

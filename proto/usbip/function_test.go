@@ -22,9 +22,9 @@ import (
 
 // vendorIPPUsbPrinter creates a printer with one vendor-specific
 // 255/9/1 interface (as used by some HP printers), with the given
-// Function override.
+// Function (class override).
 func vendorIPPUsbPrinter(ctx context.Context, t *testing.T,
-	f usb.InterfaceFunction) *Device {
+	f usb.ClassID) *Device {
 
 	desc := usb.DeviceDescriptor{
 		BCDUSB: 0x0200, Speed: usb.SpeedHigh, BMaxPacketSize: 64,
@@ -53,13 +53,16 @@ func vendorIPPUsbPrinter(ctx context.Context, t *testing.T,
 	return dev
 }
 
-// TestVendorIPPUsbWithFunction: a 255/9/1 interface, marked as
-// usb.FunctionIPPUSB, serves IPP over USB (HTTP) requests.
+// usbClassIPP is the standard IPP over USB class
+var usbClassIPP = usb.ClassID{Class: 7, SubClass: 1, Protocol: 4}
+
+// TestVendorIPPUsbWithFunction: a 255/9/1 interface with Function
+// set to 7/1/4 serves IPP over USB (HTTP) requests.
 func TestVendorIPPUsbWithFunction(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	dev := vendorIPPUsbPrinter(ctx, t, usb.FunctionIPPUSB)
+	dev := vendorIPPUsbPrinter(ctx, t, usbClassIPP)
 	cli := startServer(t, dev)
 	defer cli.Close()
 
@@ -96,14 +99,14 @@ func TestVendorIPPUsbWithoutFunction(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	dev := vendorIPPUsbPrinter(ctx, t, usb.FunctionDefault)
+	dev := vendorIPPUsbPrinter(ctx, t, usb.ClassID{})
 	if dev.OnUnplug != nil {
 		t.Fatalf("255/9/1 without Function: HTTP server attached")
 	}
 
-	dev = vendorIPPUsbPrinter(ctx, t, usb.FunctionIPPUSB)
+	dev = vendorIPPUsbPrinter(ctx, t, usbClassIPP)
 	if dev.OnUnplug == nil {
-		t.Fatalf("255/9/1 with Function=IPP_USB: HTTP server not attached")
+		t.Fatalf("255/9/1 with Function=7/1/4: HTTP server not attached")
 	}
 }
 
@@ -116,7 +119,7 @@ func TestNewPrinterIPPUsbRequiresHandler(t *testing.T) {
 			BConfigurationValue: 1,
 			Interfaces: []usb.Interface{{AltSettings: []usb.InterfaceDescriptor{{
 				BInterfaceClass: 255, BInterfaceSubClass: 9, BInterfaceProtocol: 1,
-				Function: usb.FunctionIPPUSB,
+				Function: usbClassIPP,
 				Endpoints: []usb.EndpointDescriptor{
 					{Type: usb.EndpointIn, BMAttributes: usb.XferBulk, WMaxPacketSize: 512},
 					{Type: usb.EndpointOut, BMAttributes: usb.XferBulk, WMaxPacketSize: 512},
