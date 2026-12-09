@@ -248,9 +248,10 @@ func (desc DeviceDescriptor) Contains(class, subclass, proto int) bool {
 	for _, conf := range desc.Configurations {
 		for _, iff := range conf.Interfaces {
 			for _, alt := range iff.AltSettings {
-				cls := alt.BInterfaceClass
-				sub := alt.BInterfaceSubClass
-				prt := alt.BInterfaceProtocol
+				id := alt.EffectiveClassID()
+				cls := id.Class
+				sub := id.SubClass
+				prt := id.Protocol
 
 				if cls == 0 {
 					// If class is 0, use base class
@@ -280,18 +281,6 @@ func (desc DeviceDescriptor) CntMatch(id ClassID) int {
 	return cnt
 }
 
-// CntFunction returns count of [InterfaceDescriptor]s (alternate settings)
-// in the DeviceDescriptor that implement the [InterfaceFunction].
-//
-// See [InterfaceDescriptor.EffectiveFunction] for details.
-func (desc DeviceDescriptor) CntFunction(f InterfaceFunction) int {
-	cnt := 0
-	for _, conf := range desc.Configurations {
-		cnt += conf.CntFunction(f)
-	}
-	return cnt
-}
-
 // ConfigurationDescriptor represents the USB configuration descriptor.
 type ConfigurationDescriptor struct {
 	BConfigurationValue uint8          // Identifier of this configuration
@@ -307,16 +296,6 @@ func (conf ConfigurationDescriptor) CntMatch(id ClassID) int {
 	cnt := 0
 	for _, iff := range conf.Interfaces {
 		cnt += iff.CntMatch(id)
-	}
-	return cnt
-}
-
-// CntFunction returns count of [InterfaceDescriptor]s (alternate settings)
-// in the ConfigurationDescriptor that implement the [InterfaceFunction].
-func (conf ConfigurationDescriptor) CntFunction(f InterfaceFunction) int {
-	cnt := 0
-	for _, iff := range conf.Interfaces {
-		cnt += iff.CntFunction(f)
 	}
 	return cnt
 }
@@ -350,25 +329,19 @@ func (iff Interface) CntMatch(id ClassID) int {
 	return cnt
 }
 
-// CntFunction returns count of [InterfaceDescriptor]s (alternate settings)
-// that implement the [InterfaceFunction].
-func (iff Interface) CntFunction(f InterfaceFunction) int {
-	cnt := 0
-	for _, alt := range iff.AltSettings {
-		if alt.EffectiveFunction() == f {
-			cnt++
-		}
-	}
-	return cnt
-}
-
 // InterfaceDescriptor represents the USB interface descriptor.
 //
-// The Function field is not a part of the USB descriptor and
-// is not visible to the USB host. It allows to explicitly
-// specify the interface function, if the device uses
-// non-standard Class/SubClass/Protocol combination for
-// the standard function (see [InterfaceFunction] for details).
+// Function is not a part of the USB descriptor and is never sent
+// to the USB host. If set (non-zero), it overrides the interface's
+// Class/SubClass/Protocol for the purpose of the device emulation.
+//
+// It is needed for devices that implement standard functions
+// at the non-standard interfaces. For example, some HP printers
+// implement IPP over USB at the vendor-specific 255/9/1 interfaces
+// instead of the standard 7/1/4. Such interfaces are described
+// with bInterfaceClass/SubClass/Protocol set to 255/9/1 (this is
+// what the host sees) and Function set to 7/1/4 (this is how the
+// emulator treats them).
 type InterfaceDescriptor struct {
 	BInterfaceClass    uint8                // Interface class
 	BInterfaceSubClass uint8                // Interface subclass
@@ -376,12 +349,12 @@ type InterfaceDescriptor struct {
 	BAlternateSetting  uint8                // This alt setting identifier
 	IInterface         string               // Interface description
 	IEEE1284DeviceID   string               // IEEE-1284 Device ID
-	Function           InterfaceFunction    // Function override
+	Function           ClassID              // Class override, if not zero
 	Endpoints          []EndpointDescriptor // Interface endpoints
 }
 
-// ClassID returns the interface's Class/SubClass/Protocol
-// combination as [ClassID].
+// ClassID returns the interface's Class/SubClass/Protocol, as
+// seen by the USB host.
 func (alt InterfaceDescriptor) ClassID() ClassID {
 	return ClassID{
 		Class:    alt.BInterfaceClass,
@@ -390,20 +363,23 @@ func (alt InterfaceDescriptor) ClassID() ClassID {
 	}
 }
 
-// Match reports if InterfaceDescriptor matches the [ClassID].
-func (alt InterfaceDescriptor) Match(id ClassID) bool {
-	return alt.ClassID() == id
-}
-
-// EffectiveFunction returns the [InterfaceFunction] of the interface.
+// EffectiveClassID returns the Class/SubClass/Protocol, that defines
+// the interface function for the device emulation purposes.
 //
-// If Function is explicitly set, it is returned as is. Otherwise,
-// the function is implied by the interface Class/SubClass/Protocol.
-func (alt InterfaceDescriptor) EffectiveFunction() InterfaceFunction {
-	if alt.Function != FunctionDefault {
+// It is Function, if set, or Class/SubClass/Protocol otherwise.
+func (alt InterfaceDescriptor) EffectiveClassID() ClassID {
+	if !alt.Function.IsZero() {
 		return alt.Function
 	}
-	return alt.ClassID().Function()
+	return alt.ClassID()
+}
+
+// Match reports if InterfaceDescriptor matches the [ClassID].
+//
+// Matching is performed against [InterfaceDescriptor.EffectiveClassID],
+// so Function override, if set, is taken into account.
+func (alt InterfaceDescriptor) Match(id ClassID) bool {
+	return alt.EffectiveClassID() == id
 }
 
 // EndpointDescriptor represents the USB endpoint descriptor.

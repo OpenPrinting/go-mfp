@@ -57,11 +57,11 @@ func structExport(py *cpython.Python,
 		// Obtain and normalize field value
 		f := v.FieldByName(fld.Name)
 
-		// usb.InterfaceFunction is the emulation hint, not a part
-		// of the real USB descriptor. Export it only when it is
-		// explicitly set, so models of the regular devices remain
-		// unaffected.
-		if f.Type() == reflect.TypeOf(usb.FunctionDefault) && f.IsZero() {
+		// usb.InterfaceDescriptor.Function is the emulation hint,
+		// not a part of the real USB descriptor. Export it only
+		// when it is set, so models of regular devices are not
+		// affected.
+		if _, ok := f.Interface().(usb.ClassID); ok && f.IsZero() {
 			continue
 		}
 
@@ -171,8 +171,9 @@ func structExportValue(py *cpython.Python,
 			return py.Eval("usb.OUT")
 		}
 
-	case usb.InterfaceFunction:
-		return py.Eval("usb." + v.String())
+	case usb.ClassID:
+		return py.Eval("usb.Class").Call(int(v.Class),
+			int(v.SubClass), int(v.Protocol))
 
 	// fmt.Stringer becomes Python string
 	case fmt.Stringer:
@@ -440,19 +441,8 @@ func structImportValueInt(obj *cpython.Object,
 
 		return err
 
-	case usb.InterfaceFunction:
-		s, err := obj.Str()
-		if err != nil {
-			return err
-		}
-
-		f, ok := usb.DecodeInterfaceFunction(s)
-		if !ok {
-			return errPy2Go(obj, v)
-		}
-
-		v.Set(reflect.ValueOf(f))
-		return nil
+	case usb.ClassID:
+		return structDecodeUSBClassID(obj, v)
 
 	// other types
 	case uuid.UUID:
@@ -537,6 +527,47 @@ func structDecodeEnum[T comparable](obj *cpython.Object,
 	}
 
 	v.Set(reflect.ValueOf(val))
+	return nil
+}
+
+// structDecodeUSBClassID decodes usb.ClassID value from the Python
+// object.
+//
+// Python object must be a sequence of 3 integers in range 0...255:
+// usb.Class(7, 1, 4) or just a tuple (7, 1, 4). Lists are accepted
+// as well.
+func structDecodeUSBClassID(obj *cpython.Object, v reflect.Value) error {
+	if obj.IsUnicode() {
+		// Strings are sequences too, but not of integers
+		return errPy2Go(obj, v)
+	}
+
+	items, err := obj.Slice()
+	if err != nil {
+		return errPy2Go(obj, v)
+	}
+
+	if len(items) != 3 {
+		err := fmt.Errorf("USB class: expected 3 items "+
+			"(Class, SubClass, Protocol), got %d", len(items))
+		return err
+	}
+
+	var codes [3]uint8
+	for i, item := range items {
+		n, err := item.Uint()
+		if err != nil || n > 255 {
+			repr, _ := item.Repr()
+			err := fmt.Errorf("USB class: %s: "+
+				"must be integer in range 0...255", repr)
+			return err
+		}
+		codes[i] = uint8(n)
+	}
+
+	id := usb.ClassID{Class: codes[0], SubClass: codes[1], Protocol: codes[2]}
+	v.Set(reflect.ValueOf(id))
+
 	return nil
 }
 

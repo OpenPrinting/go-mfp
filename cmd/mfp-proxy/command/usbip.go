@@ -32,8 +32,11 @@ func newUsbipServer(ctx context.Context,
 	desc := defaultUSBIPPDescriptor()
 
 	// Create enough IEEE-1284 virtual printers
-	n := desc.CntFunction(usb.FunctionPrinterUnidir)
-	n += desc.CntFunction(usb.FunctionPrinterBidir)
+	match711 := usb.ClassID{Class: 7, SubClass: 1, Protocol: 1}
+	match712 := usb.ClassID{Class: 7, SubClass: 1, Protocol: 2}
+
+	n := desc.CntMatch(match711)
+	n += desc.CntMatch(match712)
 
 	ieeeprinters := make([]*ieee1284.Printer, n)
 	for i := 0; i < n; i++ {

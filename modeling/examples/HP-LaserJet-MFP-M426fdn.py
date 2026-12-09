@@ -19956,7 +19956,7 @@ usb.device = usb.DeviceDescriptor(
                             bAlternateSetting = 0,
                             iInterface = 'IPP Printer',
                             IEEE1284DeviceID = '',
-                            Function = usb.IPP_USB,
+                            Function = usb.Class(7, 1, 4),
                             Endpoints = [
                                 usb.EndpointDescriptor(
                                     Type = usb.OUT,
@@ -19982,7 +19982,7 @@ usb.device = usb.DeviceDescriptor(
                             bAlternateSetting = 0,
                             iInterface = 'IPP Printer',
                             IEEE1284DeviceID = '',
-                            Function = usb.IPP_USB,
+                            Function = usb.Class(7, 1, 4),
                             Endpoints = [
                                 usb.EndpointDescriptor(
                                     Type = usb.OUT,
