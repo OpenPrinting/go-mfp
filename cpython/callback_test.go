@@ -11,6 +11,7 @@ package cpython
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/OpenPrinting/go-mfp/internal/assert"
@@ -274,6 +275,49 @@ func TestCallbackArgumentErrors(t *testing.T) {
 	}
 	if ret := py.Eval(`go_one_arg("not an int")`); ret.Err() == nil {
 		t.Error("wrong argument type: expected Python error, got nil")
+	}
+}
+
+func TestCallbackNarrowingOverflowErrors(t *testing.T) {
+	py, err := NewPython()
+	assert.NoError(err)
+	defer py.Close()
+
+	tests := []struct {
+		name        string
+		callback    any
+		value       string
+		wantInError string
+	}{
+		{
+			name:        "float32",
+			callback:    func(float32) {},
+			value:       "1e100",
+			wantInError: "overflows float32",
+		},
+		{
+			name:        "complex64",
+			callback:    func(complex64) {},
+			value:       "1e100+0j",
+			wantInError: "overflows complex64",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			obj := py.NewObject(tt.callback)
+			assert.NoError(obj.Err())
+			assert.NoError(obj.Save("go_overflow_" + tt.name))
+
+			ret := py.Eval(fmt.Sprintf("go_overflow_%s(%s)", tt.name, tt.value))
+			callErr := ret.Err()
+			if callErr == nil {
+				t.Fatal("expected callback conversion error")
+			}
+			if !strings.Contains(callErr.Error(), tt.wantInError) {
+				t.Errorf("callback error %q does not contain %q", callErr, tt.wantInError)
+			}
+		})
 	}
 }
 

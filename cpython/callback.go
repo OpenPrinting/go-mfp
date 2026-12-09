@@ -222,7 +222,7 @@ func (cb *callback) convertArg(gate pyGate, obj pyObject, t reflect.Type) (refle
 			return reflect.Value{}, err
 		}
 		if value.OverflowFloat(n) {
-			return reflect.Value{}, ErrOverflow{fmt.Sprint(n)}
+			return reflect.Value{}, fmt.Errorf("%v overflows %s", n, t)
 		}
 		value.SetFloat(n)
 
@@ -232,7 +232,7 @@ func (cb *callback) convertArg(gate pyGate, obj pyObject, t reflect.Type) (refle
 			return reflect.Value{}, err
 		}
 		if value.OverflowComplex(n) {
-			return reflect.Value{}, ErrOverflow{fmt.Sprint(n)}
+			return reflect.Value{}, fmt.Errorf("%v overflows %s", n, t)
 		}
 		value.SetComplex(n)
 
