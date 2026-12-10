@@ -10,9 +10,19 @@ package cups
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"reflect"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/OpenPrinting/go-mfp/proto/ipp"
+	"github.com/OpenPrinting/go-mfp/util/optional"
+	"github.com/OpenPrinting/goipp"
 )
 
 func TestCUPS(t *testing.T) {
@@ -27,4 +37,204 @@ func TestCUPS(t *testing.T) {
 
 	_ = rsp
 	//fmt.Printf("%#v", rsp)
+}
+
+func TestGetCUPSPrinterConfiguration(t *testing.T) {
+	const printerURI = "ipp://localhost/printers/TestPrinter"
+	const ppd = "*PPD-Adobe: \"4.3\"\r\n*NickName: \"Test Printer\"\r\n"
+
+	wantConfiguration := &ipp.CUPSPrinterConfiguration{
+		DeviceURI:          optional.New("usb://HP/LaserJet%201018"),
+		PrinterInfo:        optional.New("Test printer"),
+		PrinterIsShared:    optional.New(false),
+		JobQuotaPeriod:     optional.New(0),
+		JobSheetsDefault:   []ipp.KwJobSheets{ipp.KwJobSheetsNone, ipp.KwJobSheetsNone},
+		PrinterErrorPolicy: optional.New(ipp.KwPrinterErrorPolicyRetryJob),
+	}
+	printerAttributes := goipp.Attributes{
+		goipp.MakeAttribute("device-uri", goipp.TagURI, goipp.String("usb://HP/LaserJet%201018")),
+		goipp.MakeAttribute("printer-info", goipp.TagText, goipp.String("Test printer")),
+		goipp.MakeAttribute("printer-is-shared", goipp.TagBoolean, goipp.Boolean(false)),
+		goipp.MakeAttribute("job-quota-period", goipp.TagInteger, goipp.Integer(0)),
+		{
+			Name: "job-sheets-default",
+			Values: goipp.Values{
+				{T: goipp.TagKeyword, V: goipp.String("none")},
+				{T: goipp.TagKeyword, V: goipp.String("none")},
+			},
+		},
+		goipp.MakeAttribute("printer-error-policy", goipp.TagKeyword, goipp.String("retry-job")),
+	}
+
+	tests := []struct {
+		name            string
+		ppdStatus       goipp.Status
+		redirects       int
+		redirectURI     string
+		wantPPDRequests int
+		wantPPD         []byte
+		wantError       string
+	}{
+		{
+			name: "configuration and PPD", wantPPDRequests: 1,
+			wantPPD: []byte(ppd),
+		},
+		{
+			name: "PPD not found", ppdStatus: goipp.StatusErrorNotFound,
+			wantPPDRequests: 1,
+		},
+		{
+			name: "PPD redirect", redirects: 1, wantPPDRequests: 2,
+			wantPPD: []byte(ppd),
+		},
+		{
+			name: "malformed redirect URI", redirects: 1,
+			redirectURI: "http://[invalid", wantPPDRequests: 1,
+			wantError: "invalid PPD printer-uri",
+		},
+		{
+			name: "redirect limit", redirects: 10, wantPPDRequests: 10,
+			wantError: "too many PPD redirects",
+		},
+		{
+			name: "PPD on last allowed request", redirects: 9,
+			wantPPDRequests: 10, wantPPD: []byte(ppd),
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var requestCount atomic.Int32
+			redirectURI := test.redirectURI
+			var initialHost, redirectHost string
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requestIndex := int(requestCount.Add(1)) - 1
+				if requestIndex > test.wantPPDRequests {
+					t.Errorf("Unexpected extra request %d", requestIndex)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/ipp" {
+					t.Errorf("Unexpected HTTP request: %s %s", r.Method, r.Header.Get("Content-Type"))
+				}
+				rq := &goipp.Message{}
+				if err := rq.Decode(r.Body); err != nil {
+					t.Errorf("Decode request: %s", err)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+
+				wantOp := goipp.OpCupsGetPpd
+				wantURI := printerURI
+				wantPath := "/"
+				wantHost := initialHost
+				status := test.ppdStatus
+				if requestIndex == 0 {
+					wantOp = goipp.OpGetPrinterAttributes
+					status = goipp.StatusOk
+				} else if requestIndex <= test.redirects {
+					status = goipp.StatusCupsSeeOther
+				}
+				if requestIndex > 1 {
+					wantURI = redirectURI
+					wantPath = "/printers/redirected"
+					wantHost = redirectHost
+				}
+				if rq.Code != goipp.Code(wantOp) {
+					t.Errorf("Operation: got %s, want %s", goipp.Op(rq.Code), wantOp)
+				}
+				if r.URL.Path != wantPath {
+					t.Errorf("Request path: got %q, want %q", r.URL.Path, wantPath)
+				}
+				if r.Host != wantHost {
+					t.Errorf("Request host: got %q, want %q", r.Host, wantHost)
+				}
+				uriFound := false
+				for _, attr := range rq.Operation {
+					if attr.Name == "printer-uri" {
+						uriFound = true
+						if len(attr.Values) != 1 || attr.Values[0].V.String() != wantURI {
+							t.Errorf("Unexpected printer-uri: %v, want %q", attr.Values, wantURI)
+						}
+					}
+				}
+				if !uriFound {
+					t.Error("Request has no printer-uri")
+				}
+
+				rsp := goipp.NewResponse(rq.Version, status, rq.RequestID)
+				rsp.Operation.Add(goipp.MakeAttribute("attributes-charset", goipp.TagCharset, goipp.String(ipp.DefaultCharset)))
+				rsp.Operation.Add(goipp.MakeAttribute("attributes-natural-language", goipp.TagLanguage, goipp.String(ipp.DefaultNaturalLanguage)))
+				if requestIndex == 0 {
+					rsp.Printer = printerAttributes.Clone()
+				}
+				if status == goipp.StatusCupsSeeOther {
+					rsp.Operation.Add(goipp.MakeAttribute("printer-uri", goipp.TagURI, goipp.String(redirectURI)))
+				}
+				w.Header().Set("Content-Type", "application/ipp")
+				if err := rsp.Encode(w); err != nil {
+					t.Errorf("Encode response: %s", err)
+					return
+				}
+				if requestIndex > 0 && status == goipp.StatusOk {
+					if _, err := io.WriteString(w, ppd); err != nil {
+						t.Errorf("Write PPD: %s", err)
+					}
+				}
+			}))
+			redirectServer := httptest.NewUnstartedServer(server.Config.Handler)
+			initialHost = server.Listener.Addr().String()
+			redirectHost = redirectServer.Listener.Addr().String()
+			if redirectURI == "" {
+				redirectURI = "http://" + redirectHost + "/printers/redirected"
+			}
+			server.Start()
+			defer server.Close()
+			redirectServer.Start()
+			defer redirectServer.Close()
+
+			u, err := url.Parse(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := NewClient(u, nil)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			configuration, data, err := client.GetCUPSPrinterConfiguration(ctx, printerURI)
+			if got := int(requestCount.Load()) - 1; got != test.wantPPDRequests {
+				t.Errorf("PPD requests: got %d, want %d", got, test.wantPPDRequests)
+			}
+			if test.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), test.wantError) {
+					t.Fatalf("Expected error containing %q, got %v", test.wantError, err)
+				}
+				if configuration != nil || data != nil {
+					t.Error("Expected nil configuration and PPD on error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if configuration == nil {
+				t.Fatal("Missing printer configuration")
+			}
+			wantValue := reflect.ValueOf(wantConfiguration).Elem()
+			gotValue := reflect.ValueOf(configuration).Elem()
+			for i := 0; i < wantValue.NumField(); i++ {
+				field := wantValue.Type().Field(i)
+				if field.Type == reflect.TypeOf(ipp.ObjectRawAttrs{}) {
+					continue
+				}
+				want := wantValue.Field(i).Interface()
+				got := gotValue.Field(i).Interface()
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("%s: got %#v, want %#v", field.Name, got, want)
+				}
+			}
+			if !reflect.DeepEqual(data, test.wantPPD) {
+				t.Errorf("PPD: got %q, want %q", data, test.wantPPD)
+			}
+		})
+	}
 }
