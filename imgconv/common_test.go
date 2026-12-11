@@ -168,7 +168,7 @@ func imageDiff(img1, img2 image.Image) string {
 //
 // Image sizes must be equal.
 func imageEuclideanDistance(img1, img2 image.Image) float64 {
-	assert.Must(img1.Bounds() == img1.Bounds())
+	assert.Must(img1.Bounds() == img2.Bounds())
 
 	wid := img1.Bounds().Dx()
 	hei := img1.Bounds().Dy()
