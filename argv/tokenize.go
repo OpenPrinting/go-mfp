@@ -232,7 +232,7 @@ func TokenizeEx(line string) (argv []string, tail, tailspc string, err error) {
 // octal returns numerical value of octal digit c.
 // If c is not octal digit, it returns -1.
 func octal(c rune) int {
-	if '0' <= c && c <= '9' {
+	if '0' <= c && c <= '7' {
 		return int(c - '0')
 	}
 	return -1

@@ -70,6 +70,16 @@ func TestTokenize(t *testing.T) {
 		},
 
 		{
+			in:   `"-\18-"`,
+			argv: []string{string([]byte{'-', 01, '8', '-'})},
+		},
+
+		{
+			in:   `"-\178-"`,
+			argv: []string{string([]byte{'-', 017, '8', '-'})},
+		},
+
+		{
 			in:   `"-\x0-"`,
 			argv: []string{string([]byte{'-', 0x00, '-'})},
 		},
