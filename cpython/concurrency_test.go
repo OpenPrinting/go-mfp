@@ -212,11 +212,8 @@ func TestConcurrentCloseRace(t *testing.T) {
 // Go->Python->Go round trip doesn't corrupt shared Go-side state
 // under concurrent GIL acquisition.
 //
-// NOTE: callback.call() does not yet translate Python-side call
-// arguments through to the Go function (see the "TODO" in
-// callback.go) -- only argument-less Go functions are supported
-// today. This test intentionally only uses that supported subset;
-// once argument passing lands, extend this test accordingly.
+// This test uses argument-less functions; argument conversion is covered by
+// the focused callback round-trip tests in callback_test.go.
 func TestConcurrentCallbacks(t *testing.T) {
 	workers := concurrencyWorkers()
 
@@ -336,4 +333,3 @@ func TestConcurrentGCPressure(t *testing.T) {
 		t.Error(err)
 	}
 }
-

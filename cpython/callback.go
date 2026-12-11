@@ -9,6 +9,7 @@
 package cpython
 
 import (
+	"fmt"
 	"reflect"
 	"runtime/cgo"
 	"unsafe"
@@ -27,6 +28,8 @@ type callbackFunc func(args pyObject) pyObject
 
 var callbackCapsuleName = C.CString("go.function")
 
+var callbackObjectType = reflect.TypeOf((*Object)(nil))
+
 // callback implements Python->Go callbacks
 type callback struct {
 	py       *Python        // interpreter that owns the callback
@@ -36,13 +39,22 @@ type callback struct {
 
 // newCallback creates a new callback.
 //
-// function must be the Go function that accepts arguments,
-// convertible from the Python values and returns none, a single
-// value or single value plus error.
+// function must be a Go function with arguments convertible from Python
+// positional values and return no value, one value, or one value plus error.
+// Supported argument types are bool, signed and unsigned integers, floats,
+// complex numbers, strings, byte slices, and *Object.
 func newCallback(py *Python, name string, function any) *callback {
 	rv := reflect.ValueOf(function)
 	rt := rv.Type()
 	assert.Must(rt.Kind() == reflect.Func)
+	if rt.IsVariadic() {
+		return nil
+	}
+	for i := 0; i < rt.NumIn(); i++ {
+		if !callbackArgTypeSupported(rt.In(i)) {
+			return nil
+		}
+	}
 
 	// Check types of return values.
 	//
@@ -74,6 +86,24 @@ func newCallback(py *Python, name string, function any) *callback {
 	return cb
 }
 
+func callbackArgTypeSupported(t reflect.Type) bool {
+	if t == callbackObjectType {
+		return true
+	}
+	switch t.Kind() {
+	case reflect.Bool,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128,
+		reflect.String:
+		return true
+	case reflect.Slice:
+		return t.Elem().Kind() == reflect.Uint8
+	default:
+		return false
+	}
+}
+
 // object creates Python object for the callback.
 // This function requires pyGate to be acquired by the caller.
 func (cb *callback) object(gate pyGate) (pyObject, error) {
@@ -98,13 +128,7 @@ func (cb *callback) object(gate pyGate) (pyObject, error) {
 
 // call performs Python->Go call
 func (cb *callback) call(args pyObject) (pyObject, error) {
-	// Handle special case: void function w/o arguments
 	rt := cb.function.Type()
-	if rt.NumIn() == 0 && rt.NumOut() == 0 {
-		cb.function.Call(nil)
-		return cb.py.pyNone, nil
-	}
-
 	// Acquire pyGate
 	gate, err := cb.py.gate()
 	if err != nil {
@@ -112,12 +136,28 @@ func (cb *callback) call(args pyObject) (pyObject, error) {
 	}
 	defer gate.release()
 
-	// Translate input arguments
-	//
-	// TODO
+	argCount, err := gate.length(args)
+	if err != nil {
+		return nil, err
+	}
+	if argCount != rt.NumIn() {
+		return nil, fmt.Errorf("callback expects %d arguments, got %d", rt.NumIn(), argCount)
+	}
+	callArgs := make([]reflect.Value, argCount)
+	for i := 0; i < argCount; i++ {
+		pyarg, err := gate.getTupleItem(args, i)
+		if err != nil {
+			return nil, err
+		}
+		callArgs[i], err = cb.convertArg(gate, pyarg, rt.In(i))
+		gate.unref(pyarg)
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	// Call the function. Translate returned values
-	ret := cb.function.Call(nil)
+	ret := cb.function.Call(callArgs)
 	switch len(ret) {
 	case 0:
 		// No return value
@@ -125,9 +165,8 @@ func (cb *callback) call(args pyObject) (pyObject, error) {
 
 	case 2:
 		// Returns value and error
-		err = ret[1].Interface().(error)
-		if err != nil {
-			return nil, err
+		if errValue := ret[1].Interface(); errValue != nil {
+			return nil, errValue.(error)
 		}
 		fallthrough
 
@@ -137,6 +176,81 @@ func (cb *callback) call(args pyObject) (pyObject, error) {
 	}
 
 	return nil, nil
+}
+
+func (cb *callback) convertArg(gate pyGate, obj pyObject, t reflect.Type) (reflect.Value, error) {
+	if t == callbackObjectType {
+		return reflect.ValueOf(newObjectFromPython(cb.py, gate, obj)), nil
+	}
+
+	value := reflect.New(t).Elem()
+	switch t.Kind() {
+	case reflect.Bool:
+		if obj == cb.py.pyTrue {
+			value.SetBool(true)
+			return value, nil
+		}
+		if obj == cb.py.pyFalse {
+			value.SetBool(false)
+			return value, nil
+		}
+		return reflect.Value{}, gate.decodeError(obj, "bool")
+
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		n, err := gate.decodeExactInt64(obj)
+		if err != nil {
+			return reflect.Value{}, err
+		}
+		if value.OverflowInt(n) {
+			return reflect.Value{}, ErrOverflow{fmt.Sprint(n)}
+		}
+		value.SetInt(n)
+
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		n, err := gate.decodeExactUint64(obj)
+		if err != nil {
+			return reflect.Value{}, err
+		}
+		if value.OverflowUint(n) {
+			return reflect.Value{}, ErrOverflow{fmt.Sprint(n)}
+		}
+		value.SetUint(n)
+
+	case reflect.Float32, reflect.Float64:
+		n, err := gate.decodeExactFloat(obj)
+		if err != nil {
+			return reflect.Value{}, err
+		}
+		if value.OverflowFloat(n) {
+			return reflect.Value{}, fmt.Errorf("%v overflows %s", n, t)
+		}
+		value.SetFloat(n)
+
+	case reflect.Complex64, reflect.Complex128:
+		n, err := gate.decodeExactComplex(obj)
+		if err != nil {
+			return reflect.Value{}, err
+		}
+		if value.OverflowComplex(n) {
+			return reflect.Value{}, fmt.Errorf("%v overflows %s", n, t)
+		}
+		value.SetComplex(n)
+
+	case reflect.String:
+		n, err := gate.decodeUnicode(obj)
+		if err != nil {
+			return reflect.Value{}, err
+		}
+		value.SetString(n)
+
+	case reflect.Slice:
+		n, err := gate.decodeBytes(obj)
+		if err != nil {
+			return reflect.Value{}, err
+		}
+		value.Set(reflect.ValueOf(n).Convert(t))
+	}
+	return value, nil
 }
 
 // Delete is the callback destructor.

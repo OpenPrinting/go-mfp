@@ -10,6 +10,8 @@ package cpython
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/OpenPrinting/go-mfp/internal/assert"
@@ -30,9 +32,7 @@ import (
 //   - callbackDestroy: the function body itself is a CGo export attributed
 //     to C by the coverage tool; Delete() is its Go-side body and is tested
 //     directly by TestCallbackDeleteDirect.
-//   - callback.call: len(ret)==2, err==nil fallthrough — triggers a panic
-//     in callback.go due to nil interface assertion; not tested to avoid
-//     masking the underlying bug without modifying callback.go.
+//   - callback.object: makeCapsule failure (requires CPython OOM)
 func TestNewCallbackInvalidSignature(t *testing.T) {
 	py, err := NewPython()
 	assert.NoError(err)
@@ -48,6 +48,16 @@ func TestNewCallbackInvalidSignature(t *testing.T) {
 	obj = py.NewObject(func() (int, int, int) { return 1, 2, 3 })
 	if obj.Err() == nil {
 		t.Error("NewObject (int,int,int): expected error for invalid signature, got nil")
+	}
+
+	obj = py.NewObject(func(...int) {})
+	if obj.Err() == nil {
+		t.Error("NewObject (variadic callback): expected error for invalid signature, got nil")
+	}
+
+	obj = py.NewObject(func(chan int) {})
+	if obj.Err() == nil {
+		t.Error("NewObject (unsupported callback argument): expected error, got nil")
 	}
 }
 
@@ -203,6 +213,152 @@ func TestCallbackRoundTripReturn(t *testing.T) {
 	v, err := ret.Int()
 	if err != nil || v != 7 {
 		t.Errorf("round-trip return: expected 7, got %v (err: %v)", v, err)
+	}
+}
+
+func TestCallbackRoundTripArguments(t *testing.T) {
+	py, err := NewPython()
+	assert.NoError(err)
+	defer py.Close()
+
+	obj := py.NewObject(func(n int, label string) string {
+		return fmt.Sprintf("%s:%d", label, n)
+	})
+	assert.NoError(obj.Err())
+	if err = obj.Save("go_with_args"); err != nil {
+		t.Fatalf("Save: %s", err)
+	}
+
+	ret := py.Eval(`go_with_args(42, "answer")`)
+	if err = ret.Err(); err != nil {
+		t.Fatalf("callback with arguments: %s", err)
+	}
+	got, err := ret.Unicode()
+	if err != nil || got != "answer:42" {
+		t.Errorf("callback result: got %q, err %v; want %q", got, err, "answer:42")
+	}
+}
+
+func TestCallbackRoundTripSupportedArgumentTypes(t *testing.T) {
+	py, err := NewPython()
+	assert.NoError(err)
+	defer py.Close()
+
+	obj := py.NewObject(func(flag bool, signed int8, unsigned uint16, decimal float32, number complex128, label string, data []byte) string {
+		return fmt.Sprintf("%t|%d|%d|%.1f|%.1f%+.1fi|%s|%s", flag, signed, unsigned, decimal, real(number), imag(number), label, data)
+	})
+	assert.NoError(obj.Err())
+	assert.NoError(obj.Save("go_all_arg_types"))
+
+	ret := py.Eval(`go_all_arg_types(True, -8, 9, 1.5, 2+3j, "ok", b"bytes")`)
+	if err = ret.Err(); err != nil {
+		t.Fatalf("callback supported argument types: %s", err)
+	}
+	got, err := ret.Unicode()
+	want := "true|-8|9|1.5|2.0+3.0i|ok|bytes"
+	if err != nil || got != want {
+		t.Errorf("callback argument conversion: got %q, err %v; want %q", got, err, want)
+	}
+}
+
+func TestCallbackArgumentErrors(t *testing.T) {
+	py, err := NewPython()
+	assert.NoError(err)
+	defer py.Close()
+
+	obj := py.NewObject(func(int) {})
+	assert.NoError(obj.Err())
+	assert.NoError(obj.Save("go_one_arg"))
+
+	if ret := py.Eval(`go_one_arg()`); ret.Err() == nil {
+		t.Error("wrong argument count: expected Python error, got nil")
+	}
+	if ret := py.Eval(`go_one_arg("not an int")`); ret.Err() == nil {
+		t.Error("wrong argument type: expected Python error, got nil")
+	}
+}
+
+func TestCallbackNarrowingOverflowErrors(t *testing.T) {
+	py, err := NewPython()
+	assert.NoError(err)
+	defer py.Close()
+
+	tests := []struct {
+		name        string
+		callback    any
+		value       string
+		wantInError string
+	}{
+		{
+			name:        "float32",
+			callback:    func(float32) {},
+			value:       "1e100",
+			wantInError: "overflows float32",
+		},
+		{
+			name:        "complex64",
+			callback:    func(complex64) {},
+			value:       "1e100+0j",
+			wantInError: "overflows complex64",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			obj := py.NewObject(tt.callback)
+			assert.NoError(obj.Err())
+			assert.NoError(obj.Save("go_overflow_" + tt.name))
+
+			ret := py.Eval(fmt.Sprintf("go_overflow_%s(%s)", tt.name, tt.value))
+			callErr := ret.Err()
+			if callErr == nil {
+				t.Fatal("expected callback conversion error")
+			}
+			if !strings.Contains(callErr.Error(), tt.wantInError) {
+				t.Errorf("callback error %q does not contain %q", callErr, tt.wantInError)
+			}
+		})
+	}
+}
+
+func TestCallbackObjectArgument(t *testing.T) {
+	py, err := NewPython()
+	assert.NoError(err)
+	defer py.Close()
+
+	var received *Object
+	obj := py.NewObject(func(value *Object) { received = value })
+	assert.NoError(obj.Err())
+	assert.NoError(obj.Save("go_with_object"))
+
+	ret := py.Eval("go_with_object(42)")
+	if err = ret.Err(); err != nil {
+		t.Fatalf("callback with *Object argument: %s", err)
+	}
+	if received == nil {
+		t.Fatal("callback did not receive a *Object")
+	}
+	got, err := received.Int()
+	if err != nil || got != 42 {
+		t.Errorf("*Object argument: got %d, err %v; want 42", got, err)
+	}
+}
+
+func TestCallbackNilErrorReturn(t *testing.T) {
+	py, err := NewPython()
+	assert.NoError(err)
+	defer py.Close()
+
+	obj := py.NewObject(func() (int, error) { return 42, nil })
+	assert.NoError(obj.Err())
+
+	ret := obj.Call()
+	if err = ret.Err(); err != nil {
+		t.Fatalf("nil error return: %s", err)
+	}
+	got, err := ret.Int()
+	if err != nil || got != 42 {
+		t.Errorf("nil error return: got %d, err %v; want 42", got, err)
 	}
 }
 
