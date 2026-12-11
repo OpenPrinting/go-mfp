@@ -70,6 +70,16 @@ func TestTokenize(t *testing.T) {
 		},
 
 		{
+			in:   `"-\18-"`,
+			argv: []string{string([]byte{'-', 01, '8', '-'})},
+		},
+
+		{
+			in:   `"-\178-"`,
+			argv: []string{string([]byte{'-', 017, '8', '-'})},
+		},
+
+		{
 			in:   `"-\x0-"`,
 			argv: []string{string([]byte{'-', 0x00, '-'})},
 		},
@@ -203,7 +213,6 @@ func TestTokenizeEx(t *testing.T) {
 			argv:    []string{"param1", "param2"},
 			tail:    ``,
 			tailspc: "  ",
-			err:     `unterminated string`,
 		},
 
 		{
@@ -211,7 +220,7 @@ func TestTokenizeEx(t *testing.T) {
 			argv:    []string{"param1", "param2  "},
 			tail:    ``,
 			tailspc: "",
-			err:     `unterminated string  `,
+			err:     `unterminated string`,
 		},
 
 		{
@@ -219,7 +228,7 @@ func TestTokenizeEx(t *testing.T) {
 			argv:    []string{"param1", "param2  "},
 			tail:    ``,
 			tailspc: "",
-			err:     `unterminated string  `,
+			err:     `unterminated string`,
 		},
 	}
 
@@ -242,6 +251,11 @@ func TestTokenizeEx(t *testing.T) {
 		if !reflect.DeepEqual(argv, test.argv) {
 			t.Errorf("[%d]: output mismatch:\nexpected %q\npresent  %q",
 				i, test.argv, argv)
+		}
+
+		if err.Error() != test.err {
+			t.Errorf("[%d]: error mismatch: expected `%s`, present `%s`",
+				i, test.err, err)
 		}
 	}
 }
