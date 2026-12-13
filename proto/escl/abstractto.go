@@ -37,7 +37,7 @@ func (scancaps *ScannerCapabilities) ToAbstract() *abstract.ScannerCapabilities 
 		ThresholdRange:    optional.Get(scancaps.ThresholdSupport).toAbstract(),
 	}
 
-	if scancaps.Platen != nil {
+	if scancaps.Platen != nil && scancaps.Platen.PlatenInputCaps != nil {
 		abscaps.Platen = (*scancaps.Platen.PlatenInputCaps).toAbstract()
 	}
 

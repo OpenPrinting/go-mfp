@@ -557,3 +557,28 @@ func TestScannerCapabilitiesToAbstract(t *testing.T) {
 		t.Errorf("ScannerCapabilities.toAbstract:\n%s", diff)
 	}
 }
+
+// TestScannerCapabilitiesToAbstractEmptyPlaten tests that
+// ScannerCapabilities.ToAbstract doesn't crash when the Platen
+// element has no PlatenInputCaps.
+func TestScannerCapabilitiesToAbstractEmptyPlaten(t *testing.T) {
+	src := `<?xml version="1.0" encoding="UTF-8"?>
+<scan:ScannerCapabilities
+  xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm"
+  xmlns:scan="http://schemas.hp.com/imaging/escl/2011/05/03">
+  <pwg:Version>2.0</pwg:Version>
+  <scan:Platen/>
+</scan:ScannerCapabilities>`
+
+	xml, err := xmldoc.Decode(NsMap, bytes.NewReader([]byte(src)))
+	assert.NoError(err)
+
+	scancaps, err := DecodeScannerCapabilities(xml)
+	assert.NoError(err)
+
+	abscaps := scancaps.ToAbstract()
+	if abscaps.Platen != nil {
+		t.Errorf("ScannerCapabilities.toAbstract: Platen expected nil, present %#v",
+			abscaps.Platen)
+	}
+}
