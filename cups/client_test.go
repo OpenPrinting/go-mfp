@@ -39,11 +39,59 @@ func TestCUPS(t *testing.T) {
 	//fmt.Printf("%#v", rsp)
 }
 
+func TestCUPSAddModifyPrinterPPD(t *testing.T) {
+	tests := []struct {
+		name string
+		ppd  []byte
+		want string
+	}{
+		{name: "configuration PPD", want: "configuration PPD"},
+		{name: "explicit PPD", ppd: []byte("explicit PPD"), want: "explicit PPD"},
+		{name: "empty PPD", ppd: []byte{}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				rq := &goipp.Message{}
+				if err := rq.Decode(r.Body); err != nil {
+					t.Error(err)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Error(err)
+				}
+				if string(body) != test.want {
+					t.Errorf("PPD body: got %q, want %q", body, test.want)
+				}
+				rsp := goipp.NewResponse(rq.Version, goipp.StatusOk, rq.RequestID)
+				w.Header().Set("Content-Type", "application/ipp")
+				if err := rsp.Encode(w); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer server.Close()
+			u, err := url.Parse(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := NewClient(u, nil)
+			configuration := &ipp.CUPSPrinterConfiguration{PPD: []byte("configuration PPD")}
+			err = client.CUPSAddModifyPrinter(context.Background(), client.PrinterURI("Test"), configuration, test.ppd)
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestGetCUPSPrinterConfiguration(t *testing.T) {
 	const printerURI = "ipp://localhost/printers/TestPrinter"
 	const ppd = "*PPD-Adobe: \"4.3\"\r\n*NickName: \"Test Printer\"\r\n"
 
 	wantConfiguration := &ipp.CUPSPrinterConfiguration{
+		PrinterName:        optional.New("TestPrinter"),
 		DeviceURI:          optional.New("usb://HP/LaserJet%201018"),
 		PrinterInfo:        optional.New("Test printer"),
 		PrinterIsShared:    optional.New(false),
@@ -52,6 +100,7 @@ func TestGetCUPSPrinterConfiguration(t *testing.T) {
 		PrinterErrorPolicy: optional.New(ipp.KwPrinterErrorPolicyRetryJob),
 	}
 	printerAttributes := goipp.Attributes{
+		goipp.MakeAttribute("printer-name", goipp.TagName, goipp.String("TestPrinter")),
 		goipp.MakeAttribute("device-uri", goipp.TagURI, goipp.String("usb://HP/LaserJet%201018")),
 		goipp.MakeAttribute("printer-info", goipp.TagText, goipp.String("Test printer")),
 		goipp.MakeAttribute("printer-is-shared", goipp.TagBoolean, goipp.Boolean(false)),
@@ -219,7 +268,9 @@ func TestGetCUPSPrinterConfiguration(t *testing.T) {
 			if configuration == nil {
 				t.Fatal("Missing printer configuration")
 			}
-			wantValue := reflect.ValueOf(wantConfiguration).Elem()
+			expectedConfiguration := *wantConfiguration
+			expectedConfiguration.PPD = test.wantPPD
+			wantValue := reflect.ValueOf(expectedConfiguration)
 			gotValue := reflect.ValueOf(configuration).Elem()
 			for i := 0; i < wantValue.NumField(); i++ {
 				field := wantValue.Type().Field(i)

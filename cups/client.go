@@ -50,7 +50,7 @@ func (c *Client) PrinterURI(name string) string {
 }
 
 // CUPSAddModifyPrinter adds or modifies the specified print queue.
-// An empty ppd means no PPD file is supplied.
+// If ppd is nil, the PPD from attrs is used. An empty non-nil ppd suppresses it.
 func (c *Client) CUPSAddModifyPrinter(
 	ctx context.Context,
 	printerURI string,
@@ -59,6 +59,9 @@ func (c *Client) CUPSAddModifyPrinter(
 ) error {
 	if printerURI == "" {
 		return fmt.Errorf("printer-uri is required")
+	}
+	if ppd == nil && attrs != nil {
+		ppd = attrs.PPD
 	}
 
 	rq := &ipp.CUPSAddModifyPrinterRequest{
@@ -330,7 +333,8 @@ func (c *Client) DisablePrinter(ctx context.Context, printerURI string) error {
 }
 
 // GetCUPSPrinterConfiguration returns the administrative configuration
-// and PPD file for the specified printer. If no PPD exists, ppd is nil.
+// and PPD file for the specified printer. The PPD is also stored in
+// configuration.PPD. If no PPD exists, ppd is nil.
 func (c *Client) GetCUPSPrinterConfiguration(ctx context.Context,
 	printerURI string) (configuration *ipp.CUPSPrinterConfiguration,
 	ppd []byte, err error) {
@@ -371,6 +375,7 @@ func (c *Client) GetCUPSPrinterConfiguration(ctx context.Context,
 			if err != nil {
 				return nil, nil, err
 			}
+			rsp.Printer.PPD = ppd
 			return rsp.Printer, ppd, nil
 		}
 		ppdResponse.Body.Close()
