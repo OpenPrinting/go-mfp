@@ -239,9 +239,12 @@ func (py *Python) Bool(v bool) *Object {
 //
 // When val is a function, it becomes a Python-callable Go callback. Its
 // positional parameters may be bool, signed or unsigned integers, floats,
-// complex numbers, strings, byte slices, or *Object. A callback may return
-// nothing, one Python-convertible value, or a value and an error. An error is
-// raised as a Python exception. See the package README for an example.
+// complex numbers, strings, slices, arrays, maps with supported key and value
+// types, or *Object. Python lists and tuples are converted to slices or arrays;
+// dictionaries are converted to maps. Nested containers are supported. A
+// callback may return nothing, one Python-convertible value, or a value and an
+// error. An error is raised as a Python exception. See the package README for
+// an example.
 func (py *Python) NewObject(val any) *Object {
 	gate, err := py.gate()
 	if err != nil {

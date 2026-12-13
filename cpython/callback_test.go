@@ -261,6 +261,45 @@ func TestCallbackRoundTripSupportedArgumentTypes(t *testing.T) {
 	}
 }
 
+func TestCallbackRoundTripContainerArguments(t *testing.T) {
+	py, err := NewPython()
+	assert.NoError(err)
+	defer py.Close()
+
+	obj := py.NewObject(func(values []int16, pair [2]string, labels map[int]string, nested map[string][]uint8) string {
+		return fmt.Sprintf("%v|%v|%v|%v", values, pair, labels, nested)
+	})
+	assert.NoError(obj.Err())
+	assert.NoError(obj.Save("go_with_containers"))
+
+	ret := py.Eval(`go_with_containers([2, 3], ("a", "b"), {1: "one", 2: "two"}, {"codes": [4, 5]})`)
+	if err = ret.Err(); err != nil {
+		t.Fatalf("callback with container arguments: %s", err)
+	}
+	got, err := ret.Unicode()
+	want := "[2 3]|[a b]|map[1:one 2:two]|map[codes:[4 5]]"
+	if err != nil || got != want {
+		t.Errorf("callback container conversion: got %q, err %v; want %q", got, err, want)
+	}
+}
+
+func TestCallbackContainerArgumentErrors(t *testing.T) {
+	py, err := NewPython()
+	assert.NoError(err)
+	defer py.Close()
+
+	obj := py.NewObject(func([2]int, map[string]int) {})
+	assert.NoError(obj.Err())
+	assert.NoError(obj.Save("go_with_fixed_containers"))
+
+	if ret := py.Eval(`go_with_fixed_containers([1], {"one": 1})`); ret.Err() == nil {
+		t.Error("wrong array length: expected Python error, got nil")
+	}
+	if ret := py.Eval(`go_with_fixed_containers([1, 2], {1: 1})`); ret.Err() == nil {
+		t.Error("wrong map key type: expected Python error, got nil")
+	}
+}
+
 func TestCallbackArgumentErrors(t *testing.T) {
 	py, err := NewPython()
 	assert.NoError(err)

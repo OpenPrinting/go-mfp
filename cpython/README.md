@@ -88,11 +88,15 @@ fmt.Println(message) // Hello, Ada
 ```
 
 Callback parameters are positional and may use `bool`, signed or unsigned
-integers, `float32` or `float64`, `complex64` or `complex128`, `string`, byte
-slices, or `*Object`. The argument count and Python value types must match the
-Go function signature; conversion errors become Python exceptions. A callback
-can return nothing (Python `None`), one value supported by `NewObject`, or a
-value and an `error`. Returning a non-nil error raises a Python exception.
+integers, `float32` or `float64`, `complex64` or `complex128`, `string`, slices,
+fixed arrays, maps, or `*Object`. Python lists and tuples can be converted to
+slices or fixed arrays, and dictionaries can be converted to maps when their
+keys and values use supported types. Nested containers are supported too; a
+Python byte string can be passed to a byte slice or fixed byte array. The
+argument count, container shape, and Python value types must match the Go
+function signature; conversion errors become Python exceptions. A callback can
+return nothing (Python `None`), one value supported by `NewObject`, or a value
+and an `error`. Returning a non-nil error raises a Python exception.
 
 ## Tests and fuzzing
 
