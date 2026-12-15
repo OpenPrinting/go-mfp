@@ -124,6 +124,19 @@ class collection(SimpleNamespace):
 
         return f"{class_name}({joined_pieces})"
 
+    # __getattr__ is only called for missing attributes. Missing
+    # attribute means "not set", so return None for it.
+    #
+    # This allows hooks to test optional fields simply as
+    # "if ss.XResolution is not None:", without checking that
+    # attribute exists.
+    #
+    # Private and special names are not affected.
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return None
+
 # meta_keyword is a hepler metaclass for keyword implementation
 class meta_keyword (type):
     def __str__ (self):

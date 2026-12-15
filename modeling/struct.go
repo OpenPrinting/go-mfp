@@ -263,6 +263,11 @@ func structImportInt(obj *cpython.Object, kwmap map[string]string, p any) error 
 			return errImportWrap(fld.Name, err)
 		}
 
+		// None means "not set", same as missed attribute
+		if item.IsNone() {
+			continue
+		}
+
 		// Decode the item, if found
 		fldval := v.FieldByIndex(fld.Index)
 		err := structImportValue(item, kwmap, fldval)
@@ -361,6 +366,10 @@ func structImportValueInt(obj *cpython.Object,
 		return structDecodeEnum(obj, v, escl.DecodeIntent)
 	case escl.JobState:
 		return structDecodeEnum(obj, v, escl.DecodeJobState)
+	case escl.ScannerState:
+		return structDecodeEnum(obj, v, escl.DecodeScannerState)
+	case escl.SupportedEdge:
+		return structDecodeEnum(obj, v, escl.DecodeSupportedEdge)
 	case escl.Units:
 		return structDecodeEnum(obj, v, escl.DecodeUnits)
 

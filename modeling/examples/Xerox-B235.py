@@ -4392,13 +4392,29 @@ escl.scanner = escl.ScannerCapabilities(
 
 # ----- PUT YOUR ESCL HOOKS HERE -----
 
-# Called on request:  POST /{root}/ScanJobs
+# Hooks are called as hook(q, obj), where q is the query.Query
+# and obj is the eSCL object, specific to the operation. Hooks
+# modify obj in place and may reject the query by raising
+# query.HTTPError(status, message).
 #
-# def escl_onScanJobsRequest (q: query.Query, rq: escl.ScanSettings):
-
-# Called on response: GET /{JobUri}/NextDocument
+#   Hook                                    obj
+#   escl.hook.ScannerCapabilities.request   None
+#   escl.hook.ScannerCapabilities.response  escl.ScannerCapabilities
+#   escl.hook.ScannerStatus.request         None
+#   escl.hook.ScannerStatus.response        escl.ScannerStatus
+#   escl.hook.ScanJobs.request              escl.ScanSettings
+#   escl.hook.ScanJobs.response             escl.ScanJobsResponse
+#   escl.hook.NextDocument.request          escl.JobRef
+#   escl.hook.NextDocument.response         escl.ImageFilter
+#   escl.hook.DeleteJob.request             escl.JobRef
 #
-# def escl_onNextDocumentResponse (q: query.Query, flt: escl.ImageFilter):
+# Example:
+#
+#   def on_scan_jobs (q: query.Query, ss: escl.ScanSettings):
+#       if ss.XResolution is not None and ss.XResolution > 600:
+#           ss.XResolution = 600
+#
+#   escl.hook.ScanJobs.request = on_scan_jobs
 
 # DNS-SD parameters
 dnssd.device = dnssd.Device(

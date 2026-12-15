@@ -9,22 +9,44 @@
 package modeling
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 
 	"github.com/OpenPrinting/go-mfp/abstract"
+	"github.com/OpenPrinting/go-mfp/cpython"
 	"github.com/OpenPrinting/go-mfp/log"
 	"github.com/OpenPrinting/go-mfp/proto/escl"
 	"github.com/OpenPrinting/go-mfp/transport"
 	"github.com/OpenPrinting/go-mfp/util/optional"
 )
 
-// eSCL hook names
+// eSCL hook names, relative to escl.hook (see escl.py)
 const (
-	esclOnScanJobsRequestName      = "escl_onScanJobsRequest"
-	esclOnNextDocumentResponseName = "escl_onNextDocumentResponse"
+	esclHookScannerCapabilitiesRequest  = "ScannerCapabilities.request"
+	esclHookScannerCapabilitiesResponse = "ScannerCapabilities.response"
+	esclHookScannerStatusRequest        = "ScannerStatus.request"
+	esclHookScannerStatusResponse       = "ScannerStatus.response"
+	esclHookScanJobsRequest             = "ScanJobs.request"
+	esclHookScanJobsResponse            = "ScanJobs.response"
+	esclHookNextDocumentRequest         = "NextDocument.request"
+	esclHookNextDocumentResponse        = "NextDocument.response"
+	esclHookDeleteJobRequest            = "DeleteJob.request"
 )
+
+// esclHookNames lists all eSCL hooks, for validation
+var esclHookNames = []string{
+	esclHookScannerCapabilitiesRequest,
+	esclHookScannerCapabilitiesResponse,
+	esclHookScannerStatusRequest,
+	esclHookScannerStatusResponse,
+	esclHookScanJobsRequest,
+	esclHookScanJobsResponse,
+	esclHookNextDocumentRequest,
+	esclHookNextDocumentResponse,
+	esclHookDeleteJobRequest,
+}
 
 // esclImageFilter defines image filtering options for the
 // images, received from the eSCL scanner.
@@ -104,32 +126,18 @@ func (model *Model) esclLoad() error {
 		model.esclScanCaps = caps
 	}
 
-	// Load eSCL hooks -- escl_onScanJobsRequest
-	obj = model.py.GetGlobal(esclOnScanJobsRequestName)
-	switch {
-	case obj.NotFound():
-	case obj.Err() != nil:
-		err := obj.Err()
-		return fmt.Errorf("%s: %w", esclOnScanJobsRequestName, err)
-	case !obj.IsCallable():
-		return fmt.Errorf("%s is not function",
-			esclOnScanJobsRequestName)
-	default:
-		model.esclOnScanJobsRequestScriptlet = obj
-	}
-
-	// Load eSCL hooks -- escl_onNextDocumentResponse
-	obj = model.py.GetGlobal(esclOnNextDocumentResponseName)
-	switch {
-	case obj.NotFound():
-	case obj.Err() != nil:
-		err := obj.Err()
-		return fmt.Errorf("%s: %w", esclOnNextDocumentResponseName, err)
-	case !obj.IsCallable():
-		return fmt.Errorf("%s is not function",
-			esclOnNextDocumentResponseName)
-	default:
-		model.esclOnNextDocumentResponseScriptlet = obj
+	// Validate eSCL hooks. Hooks are looked up at the call time,
+	// but misconfigured hooks better to be reported early.
+	for _, name := range esclHookNames {
+		obj = model.py.Eval("escl.hook." + name)
+		switch {
+		case obj.Err() != nil:
+			err := obj.Err()
+			return fmt.Errorf("escl.hook.%s: %w", name, err)
+		case obj.IsNone():
+		case !obj.IsCallable():
+			return fmt.Errorf("escl.hook.%s is not function", name)
+		}
 	}
 
 	return nil
@@ -152,10 +160,15 @@ func (model *Model) NewESCLServer(
 
 	// Setup hooks
 	hooks := escl.ServerHooks{
+		OnScannerCapabilitiesRequest:  model.esclOnScannerCapabilitiesRequest,
 		OnScannerCapabilitiesResponse: model.esclOnScannerCapabilitiesResponse,
+		OnScannerStatusRequest:        model.esclOnScannerStatusRequest,
+		OnScannerStatusResponse:       model.esclOnScannerStatusResponse,
 		OnScanJobsRequest:             model.esclOnScanJobsRequest,
 		OnScanJobsResponse:            model.esclOnScanJobsResponse,
+		OnNextDocumentRequest:         model.esclOnNextDocumentRequest,
 		OnNextDocumentResponse:        model.esclOnNextDocumentResponse,
+		OnDeleteRequest:               model.esclOnDeleteRequest,
 	}
 
 	// Setup options
@@ -170,6 +183,153 @@ func (model *Model) NewESCLServer(
 	return escl.NewAbstractServer(options)
 }
 
+// esclHook returns the eSCL hook by name, or nil if hook is not set.
+func (model *Model) esclHook(name string) *cpython.Object {
+	hook := model.py.Eval("escl.hook." + name)
+	if hook.Err() != nil || hook.IsNone() {
+		return nil
+	}
+	return hook
+}
+
+// esclCallHook calls the eSCL hook with the query and the eSCL
+// object (use nil for hooks without object).
+//
+// The query HTTP headers are updated from the possibly
+// modified query.Query object.
+//
+// It returns true if query processing may continue. Otherwise,
+// query is already rejected:
+//   - if hook raised query.HTTPError, its status is returned
+//     to the client
+//   - any other error is considered as a model bug, reported
+//     with the 500 Internal Server Error status
+func (model *Model) esclCallHook(query *transport.ServerQuery,
+	name string, hook, obj *cpython.Object) bool {
+
+	// Setup logging
+	ctx := query.RequestContext()
+	log.Debug(ctx, "MODEL: calling escl.hook.%s", name)
+
+	var err error
+
+	defer func() {
+		if err != nil {
+			log.Begin(ctx).
+				Error("MODEL: on escl.hook.%s:", name).
+				Error("MODEL:   %s", err).
+				Commit()
+
+			query.Reject(http.StatusInternalServerError, err)
+		}
+	}()
+
+	// Export query to Python
+	q := model.queryToPython(query)
+	if err = q.Err(); err != nil {
+		return false
+	}
+
+	if obj == nil {
+		obj = model.py.None()
+	}
+
+	// Call the hook
+	rejected := model.modQuery.Get("call").Call(hook, q, obj)
+	if err = rejected.Err(); err != nil {
+		return false
+	}
+
+	// Update query headers from Python. Do it even if hook
+	// rejected the query, as hook may add some response headers
+	// (for example, Retry-After).
+	err = model.queryFromPython(query, q)
+	if err != nil {
+		return false
+	}
+
+	// Handle query.HTTPError
+	if !rejected.IsNone() {
+		var status int64
+		status, err = rejected.Get("status").Int()
+		if err != nil {
+			return false
+		}
+
+		var reason error
+		if msg := rejected.Get("message"); !msg.IsNone() {
+			var s string
+			s, err = msg.Str()
+			if err != nil {
+				return false
+			}
+			reason = errors.New(s)
+		}
+
+		log.Debug(ctx, "MODEL: escl.hook.%s: rejected with %d (%v)",
+			name, status, reason)
+		query.Reject(int(status), reason)
+		return false
+	}
+
+	return true
+}
+
+// esclCallHookJobURI calls the eSCL hook that accepts JobUri
+// wrapped into the Python object of the specified type (escl.JobRef
+// or escl.ScanJobsResponse).
+//
+// It returns the new JobUri if it was changed by the hook, or
+// empty string otherwise.
+func (model *Model) esclCallHookJobURI(query *transport.ServerQuery,
+	name, pytype, joburi string) string {
+
+	// Nothing to do if hook not in use
+	hook := model.esclHook(name)
+	if hook == nil {
+		return ""
+	}
+
+	// Export JobUri to Python
+	kwargs := []cpython.KWArg{{Name: "JobUri", Value: joburi}}
+	obj := model.py.Eval(pytype).CallKWArgs(kwargs)
+	if err := obj.Err(); err != nil {
+		query.Reject(http.StatusInternalServerError, err)
+		return ""
+	}
+
+	// Call the hook
+	if !model.esclCallHook(query, name, hook, obj) {
+		return ""
+	}
+
+	// Fetch possibly modified JobUri
+	joburi2, err := obj.Get("JobUri").Str()
+	if err != nil {
+		err = fmt.Errorf("escl.hook.%s: JobUri: %w", name, err)
+		query.Reject(http.StatusInternalServerError, err)
+		return ""
+	}
+
+	if joburi2 == joburi {
+		return ""
+	}
+
+	return joburi2
+}
+
+// esclOnScannerCapabilitiesRequest implements the
+// [escl.ServerHooks.OnScannerCapabilitiesRequest] hook
+// for the modeled eSCL scanner.
+func (model *Model) esclOnScannerCapabilitiesRequest(
+	query *transport.ServerQuery) {
+
+	name := esclHookScannerCapabilitiesRequest
+	if hook := model.esclHook(name); hook != nil {
+		model.esclCallHook(query, name, hook, nil)
+	}
+}
+
 // esclOnScannerCapabilitiesResponse implements the
 // [escl.ServerHooks.OnScannerCapabilitiesResponse] hook
 // for the modeled eSCL scanner.
@@ -180,67 +340,118 @@ func (model *Model) esclOnScannerCapabilitiesResponse(
 	caps2 := model.GetESCLScanCaps()
 	if caps2 == nil {
 		query.Reject(http.StatusServiceUnavailable, nil)
+		return nil
 	}
 
-	return caps2
+	// Nothing more to do if hook not in use
+	name := esclHookScannerCapabilitiesResponse
+	hook := model.esclHook(name)
+	if hook == nil {
+		return caps2
+	}
+
+	// Export capabilities to Python and call the hook.
+	// Model's capabilities are not affected, as hook
+	// works with the copy.
+	obj := structExport(model.py, keywordMapESCL, caps2)
+	if err := obj.Err(); err != nil {
+		query.Reject(http.StatusInternalServerError, err)
+		return nil
+	}
+
+	if !model.esclCallHook(query, name, hook, obj) {
+		return nil
+	}
+
+	// Convert possibly modified capabilities back to Go
+	caps3, err := esclImportScannerCapabilities(obj)
+	if err != nil {
+		err = fmt.Errorf("escl.hook.%s: %w", name, err)
+		query.Reject(http.StatusInternalServerError, err)
+		return nil
+	}
+
+	return caps3
+}
+
+// esclOnScannerStatusRequest implements the
+// [escl.ServerHooks.OnScannerStatusRequest] hook
+// for the modeled eSCL scanner.
+func (model *Model) esclOnScannerStatusRequest(
+	query *transport.ServerQuery) {
+
+	name := esclHookScannerStatusRequest
+	if hook := model.esclHook(name); hook != nil {
+		model.esclCallHook(query, name, hook, nil)
+	}
+}
+
+// esclOnScannerStatusResponse implements the
+// [escl.ServerHooks.OnScannerStatusResponse] hook
+// for the modeled eSCL scanner.
+func (model *Model) esclOnScannerStatusResponse(
+	query *transport.ServerQuery,
+	status *escl.ScannerStatus) *escl.ScannerStatus {
+
+	// Nothing to do if hook not in use
+	name := esclHookScannerStatusResponse
+	hook := model.esclHook(name)
+	if hook == nil {
+		return nil
+	}
+
+	// Export status to Python and call the hook
+	obj := structExport(model.py, keywordMapESCL, status)
+	if err := obj.Err(); err != nil {
+		query.Reject(http.StatusInternalServerError, err)
+		return nil
+	}
+
+	if !model.esclCallHook(query, name, hook, obj) {
+		return nil
+	}
+
+	// Convert possibly modified status back to Go
+	var status2 escl.ScannerStatus
+	err := structImport(obj, keywordMapESCL, &status2)
+	if err != nil {
+		err = fmt.Errorf("escl.hook.%s: %w", name, err)
+		query.Reject(http.StatusInternalServerError, err)
+		return nil
+	}
+
+	return &status2
 }
 
 // esclOnScanJobsRequest implements the [escl.ServerHooks.OnScanJobsRequest]
-// hook for he modeled eSCL scanner.
+// hook for the modeled eSCL scanner.
 func (model *Model) esclOnScanJobsRequest(
 	query *transport.ServerQuery,
 	ss *escl.ScanSettings) *escl.ScanSettings {
 
-	// Nothing to do if scriptlet not in use
-	if model.esclOnScanJobsRequestScriptlet == nil {
+	// Nothing to do if hook not in use
+	name := esclHookScanJobsRequest
+	hook := model.esclHook(name)
+	if hook == nil {
 		return nil
 	}
 
-	// Setup logging
-	ctx := query.RequestContext()
-	log.Debug(ctx, "MODEL: calling %s", esclOnScanJobsRequestName)
-
-	var err error
-
-	defer func() {
-		if err != nil {
-			log.Begin(ctx).
-				Error("MODEL: on %s:", esclOnScanJobsRequestName).
-				Error("MODEL:   %s", err).
-				Commit()
-		}
-	}()
-
-	// Export request to Python
-	q := model.queryToPython(query)
-	if err := q.Err(); err != nil {
-		query.Reject(http.StatusServiceUnavailable, err)
+	// Export request to Python and call the hook
+	obj := structExport(model.py, keywordMapESCL, ss)
+	if err := obj.Err(); err != nil {
+		query.Reject(http.StatusInternalServerError, err)
 		return nil
 	}
 
-	rq := structExport(model.py, keywordMapESCL, ss)
-	if err := rq.Err(); err != nil {
-		query.Reject(http.StatusServiceUnavailable, err)
-		return nil
-	}
-
-	// Call the hook
-	err = model.esclOnScanJobsRequestScriptlet.Call(q, rq).Err()
-	if err != nil {
-		query.Reject(http.StatusServiceUnavailable, err)
+	if !model.esclCallHook(query, name, hook, obj) {
 		return nil
 	}
 
 	// Convert possibly modified request back to Go
-	err = model.queryFromPython(query, q)
+	ss2, err := esclImportScanSettings(obj)
 	if err != nil {
-		query.Reject(http.StatusServiceUnavailable, err)
-		return nil
-	}
-
-	ss2, err := esclImportScanSettings(rq)
-	if err != nil {
-		query.Reject(http.StatusServiceUnavailable, err)
+		err = fmt.Errorf("escl.hook.%s: %w", name, err)
+		query.Reject(http.StatusInternalServerError, err)
 		return nil
 	}
 
@@ -248,7 +459,7 @@ func (model *Model) esclOnScanJobsRequest(
 }
 
 // esclOnScanJobsResponse implements the [escl.ServerHooks.OnScanJobsResponse]
-// hook for he modeled eSCL scanner.
+// hook for the modeled eSCL scanner.
 func (model *Model) esclOnScanJobsResponse(
 	query *transport.ServerQuery,
 	ss *escl.ScanSettings, joburi string) string {
@@ -261,66 +472,51 @@ func (model *Model) esclOnScanJobsResponse(
 	// in time.
 	model.esclScanSettings = *ss
 
-	return ""
+	return model.esclCallHookJobURI(query, esclHookScanJobsResponse,
+		"escl.ScanJobsResponse", joburi)
 }
 
-// esclOnScanJobsRequest implements the [escl.ServerHooks.model.OnNextDocumentResponse]
-// hook for he modeled eSCL scanner.
+// esclOnNextDocumentRequest implements the
+// [escl.ServerHooks.OnNextDocumentRequest] hook
+// for the modeled eSCL scanner.
+func (model *Model) esclOnNextDocumentRequest(
+	query *transport.ServerQuery, joburi string) string {
+
+	return model.esclCallHookJobURI(query, esclHookNextDocumentRequest,
+		"escl.JobRef", joburi)
+}
+
+// esclOnNextDocumentResponse implements the
+// [escl.ServerHooks.OnNextDocumentResponse] hook
+// for the modeled eSCL scanner.
 func (model *Model) esclOnNextDocumentResponse(
 	query *transport.ServerQuery,
 	body io.ReadCloser) io.ReadCloser {
 
-	// Nothing to do if scriptlet not in use
-	if model.esclOnNextDocumentResponseScriptlet == nil {
+	// Nothing to do if hook not in use
+	name := esclHookNextDocumentResponse
+	hook := model.esclHook(name)
+	if hook == nil {
 		return nil
 	}
 
-	// Setup logging
-	ctx := query.RequestContext()
-	log.Debug(ctx, "MODEL: calling %s", esclOnNextDocumentResponseName)
-
-	var err error
-
-	defer func() {
-		if err != nil {
-			log.Begin(ctx).
-				Error("MODEL: on %s:", esclOnNextDocumentResponseName).
-				Error("MODEL:   %s", err).
-				Commit()
-		}
-	}()
-
-	// Export request to Python
-	q := model.queryToPython(query)
-	if err != nil {
-		query.Reject(http.StatusServiceUnavailable, err)
-		return nil
-	}
-
-	flt := model.py.NewObject(map[any]any(nil))
+	// Create empty image filter and call the hook
+	flt := model.py.Eval("escl.ImageFilter").Call()
 	if err := flt.Err(); err != nil {
-		query.Reject(http.StatusServiceUnavailable, err)
+		query.Reject(http.StatusInternalServerError, err)
 		return nil
 	}
 
-	// Call the hook
-	err = model.esclOnNextDocumentResponseScriptlet.Call(q, flt).Err()
-	if err != nil {
-		query.Reject(http.StatusServiceUnavailable, err)
+	if !model.esclCallHook(query, name, hook, flt) {
 		return nil
 	}
 
-	// Convert possibly modified request back to Go
-	err = model.queryFromPython(query, q)
-	if err != nil {
-		query.Reject(http.StatusServiceUnavailable, err)
-		return nil
-	}
-
+	// Convert image filter to Go
 	var filter esclImageFilter
-	err = structImport(flt, keywordMapESCL, &filter)
+	err := structImport(flt, keywordMapESCL, &filter)
 	if err != nil {
-		query.Reject(http.StatusServiceUnavailable, err)
+		err = fmt.Errorf("escl.hook.%s: %w", name, err)
+		query.Reject(http.StatusInternalServerError, err)
 		return nil
 	}
 
@@ -334,4 +530,13 @@ func (model *Model) esclOnNextDocumentResponse(
 	}
 
 	return abstract.NewStreamFilter(body, res, "", opt)
+}
+
+// esclOnDeleteRequest implements the [escl.ServerHooks.OnDeleteRequest]
+// hook for the modeled eSCL scanner.
+func (model *Model) esclOnDeleteRequest(
+	query *transport.ServerQuery, joburi string) string {
+
+	return model.esclCallHookJobURI(query, esclHookDeleteJobRequest,
+		"escl.JobRef", joburi)
 }
