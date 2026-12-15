@@ -73,7 +73,9 @@ func NewJPEGReader(input io.Reader) (r Decoder, err error) {
 			panic(p)
 		}
 
-		err = reader.err
+		if reader.err != nil {
+			err = reader.err
+		}
 	}()
 
 	C.do_jpeg_init_decompress(reader.jpeg,
