@@ -83,13 +83,13 @@ func NewJPEGReader(input io.Reader) (r Decoder, err error) {
 
 	rc := C.jpeg_read_header(reader.jpeg, 1)
 	if rc != C.JPEG_HEADER_OK {
-		err := errors.New("JPEG: invalid header")
+		err = errors.New("JPEG: invalid header")
 		return nil, err
 	}
 
 	ok := C.jpeg_start_decompress(reader.jpeg)
 	if ok == 0 {
-		err := errors.New("JPEG: invalid image")
+		err = errors.New("JPEG: invalid image")
 		return nil, err
 	}
 
@@ -299,7 +299,7 @@ func NewJPEGWriter(output io.Writer,
 	case color.GrayModel, color.Gray16Model:
 		rgb = false
 	default:
-		err := errors.New("JPEG: unsupported color model")
+		err = errors.New("JPEG: unsupported color model")
 		return nil, err
 	}
 
@@ -335,7 +335,9 @@ func NewJPEGWriter(output io.Writer,
 			panic(p)
 		}
 
-		err = writer.err
+		if writer.err != nil {
+			err = writer.err
+		}
 	}()
 
 	C.do_jpeg_init_compress(writer.jpeg,
