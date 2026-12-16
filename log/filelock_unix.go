@@ -35,5 +35,5 @@ func FileLockEx(file *os.File) (*FileLock, error) {
 
 // Close releases the lock, previously taken by [FileLockEx].
 func (fl *FileLock) Close() error {
-	return syscall.Flock(fl.fd, syscall.LOCK_EX)
+	return syscall.Flock(fl.fd, syscall.LOCK_UN)
 }
