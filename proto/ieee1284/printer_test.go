@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"slices"
 	"testing"
 
 	"github.com/OpenPrinting/go-mfp/abstract"
@@ -106,5 +107,58 @@ func mustContain(t *testing.T, got, want []byte) {
 	t.Helper()
 	if !bytes.Contains(got, want) {
 		t.Errorf("expected %q to contain %q", got, want)
+	}
+}
+
+// TestPrinterPCLLeadingReset checks that the ESC E at the start of
+// a PCL job is part of the document and doesn't terminate it.
+func TestPrinterPCLLeadingReset(t *testing.T) {
+	const (
+		uelPJL = uel + "@PJL\r\n@PJL ENTER LANGUAGE=PCL\r\n"
+		text   = "\x1bEHello PCL\x0c"
+		hpgl   = "\x1bE\x1b%-1BIN;SP1;PD100,100;\x1b%0A\x0c"
+		cmds   = "\x1bE\x1b&l0OHello PCL\x0c"
+		double = "\x1bE\x1bE\x1b&l0OHello PCL\x0c"
+	)
+
+	tests := []struct {
+		name  string
+		input string
+		want  []string
+	}{
+		{"text", text + "\x1bE", []string{text}},
+		{"text, PJL", uelPJL + text + "\x1bE" + uel, []string{text}},
+		{"HP-GL/2", hpgl + "\x1bE", []string{hpgl}},
+		{"HP-GL/2, PJL", uelPJL + hpgl + "\x1bE" + uel, []string{hpgl}},
+		{"commands", cmds + "\x1bE", []string{cmds}},
+		{"double reset", double + "\x1bE", []string{double}},
+		{"two jobs", cmds + "\x1bE" + text + "\x1bE",
+			[]string{cmds, text}},
+		{"two trailing resets", cmds + "\x1bE\x1bE", []string{cmds}},
+		{"only reset", "\x1bE", nil},
+	}
+
+	for _, test := range tests {
+		for _, chunk := range []int{1, 2, 3, len(test.input)} {
+			var results []docResult
+			p := NewPrinter(context.Background(),
+				testHandler(&results))
+			writeInChunks(t, p, []byte(test.input), chunk)
+			p.Flush()
+
+			var got []string
+			for _, r := range results {
+				got = append(got, string(r.data))
+				if docFormat(r) != DocFormatPCL {
+					t.Errorf("%s/%d: format %s",
+						test.name, chunk, r.params.Format)
+				}
+			}
+
+			if !slices.Equal(got, test.want) {
+				t.Errorf("%s/%d: got %q, want %q",
+					test.name, chunk, got, test.want)
+			}
+		}
 	}
 }

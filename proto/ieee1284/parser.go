@@ -206,7 +206,12 @@ func (p *Printer) feedDocument() bool {
 		// Check for PCL reset (ESC E) as end marker for PCL 5.
 		if b == 0x1b && p.format == DocFormatPCL {
 			if i+1 < len(p.buf) {
-				if p.buf[i+1] == 'E' {
+				// PCL jobs begin with ESC E, so it
+				// ends the document only if there is
+				// something besides resets before it.
+				if p.buf[i+1] == 'E' &&
+					(!onlyPCLResets(p.docBuf) ||
+						!onlyPCLResets(p.buf[:i])) {
 					p.docBuf = append(p.docBuf,
 						p.buf[:i]...)
 					p.emitDocument()
@@ -233,7 +238,11 @@ func (p *Printer) feedDocument() bool {
 
 // emitDocument calls the backend with the completed document.
 func (p *Printer) emitDocument() {
-	if p.backend != nil && len(p.docBuf) > 0 {
+	// A PCL document made only of resets has nothing to print
+	empty := len(p.docBuf) == 0 ||
+		p.format == DocFormatPCL && onlyPCLResets(p.docBuf)
+
+	if p.backend != nil && !empty {
 		params := abstract.PrinterRequest{
 			Format:  p.format.MIME(),
 			JobName: p.params.JobName,
@@ -277,6 +286,15 @@ func (p *Printer) Flush() {
 		p.emitDocument()
 	}
 	p.state = stateIdle
+}
+
+// onlyPCLResets reports whether data consists of zero or more
+// PCL reset sequences (ESC E) and nothing else.
+func onlyPCLResets(data []byte) bool {
+	for len(data) >= 2 && data[0] == 0x1b && data[1] == 'E' {
+		data = data[2:]
+	}
+	return len(data) == 0
 }
 
 // hasOrWillHavePrefix checks whether data starts with a prefix,
