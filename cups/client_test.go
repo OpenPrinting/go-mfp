@@ -40,14 +40,35 @@ func TestCUPS(t *testing.T) {
 }
 
 func TestCUPSAddModifyPrinterPPD(t *testing.T) {
+	const printerURI = "ipp://localhost/printers/Test"
+
 	tests := []struct {
-		name string
-		ppd  []byte
-		want string
+		name          string
+		configuration *ipp.CUPSPrinterConfiguration
+		printerURI    string
+		status        goipp.Status
+		want          string
+		wantError     string
 	}{
-		{name: "configuration PPD", want: "configuration PPD"},
-		{name: "explicit PPD", ppd: []byte("explicit PPD"), want: "explicit PPD"},
-		{name: "empty PPD", ppd: []byte{}},
+		{
+			name: "configuration PPD", printerURI: printerURI,
+			configuration: &ipp.CUPSPrinterConfiguration{PPD: []byte("configuration PPD")},
+			want:          "configuration PPD",
+		},
+		{
+			name: "no PPD", printerURI: printerURI,
+			configuration: &ipp.CUPSPrinterConfiguration{},
+		},
+		{
+			name: "empty PPD", printerURI: printerURI,
+			configuration: &ipp.CUPSPrinterConfiguration{PPD: []byte{}},
+		},
+		{name: "nil configuration", printerURI: printerURI},
+		{
+			name: "empty printer URI", status: goipp.StatusErrorBadRequest,
+			configuration: &ipp.CUPSPrinterConfiguration{},
+			wantError:     "IPP: client-error-bad-request",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -65,7 +86,7 @@ func TestCUPSAddModifyPrinterPPD(t *testing.T) {
 				if string(body) != test.want {
 					t.Errorf("PPD body: got %q, want %q", body, test.want)
 				}
-				rsp := goipp.NewResponse(rq.Version, goipp.StatusOk, rq.RequestID)
+				rsp := goipp.NewResponse(rq.Version, test.status, rq.RequestID)
 				w.Header().Set("Content-Type", "application/ipp")
 				if err := rsp.Encode(w); err != nil {
 					t.Error(err)
@@ -77,9 +98,12 @@ func TestCUPSAddModifyPrinterPPD(t *testing.T) {
 				t.Fatal(err)
 			}
 			client := NewClient(u, nil)
-			configuration := &ipp.CUPSPrinterConfiguration{PPD: []byte("configuration PPD")}
-			err = client.CUPSAddModifyPrinter(context.Background(), client.PrinterURI("Test"), configuration, test.ppd)
-			if err != nil {
+			err = client.CUPSAddModifyPrinter(context.Background(), test.printerURI, test.configuration)
+			if test.wantError != "" {
+				if err == nil || err.Error() != test.wantError {
+					t.Fatalf("Expected error %q, got %v", test.wantError, err)
+				}
+			} else if err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -116,38 +140,44 @@ func TestGetCUPSPrinterConfiguration(t *testing.T) {
 	}
 
 	tests := []struct {
-		name            string
-		ppdStatus       goipp.Status
-		redirects       int
-		redirectURI     string
-		wantPPDRequests int
-		wantPPD         []byte
-		wantError       string
+		name             string
+		printerURI       string
+		attributesStatus goipp.Status
+		ppdStatus        goipp.Status
+		redirects        int
+		redirectURI      string
+		wantPPDRequests  int
+		wantPPD          []byte
+		wantError        string
 	}{
 		{
-			name: "configuration and PPD", wantPPDRequests: 1,
+			name: "configuration and PPD", printerURI: printerURI, wantPPDRequests: 1,
 			wantPPD: []byte(ppd),
 		},
 		{
-			name: "PPD not found", ppdStatus: goipp.StatusErrorNotFound,
+			name: "PPD not found", printerURI: printerURI, ppdStatus: goipp.StatusErrorNotFound,
 			wantPPDRequests: 1,
 		},
 		{
-			name: "PPD redirect", redirects: 1, wantPPDRequests: 2,
+			name: "PPD redirect", printerURI: printerURI, redirects: 1, wantPPDRequests: 2,
 			wantPPD: []byte(ppd),
 		},
 		{
-			name: "malformed redirect URI", redirects: 1,
+			name: "malformed redirect URI", printerURI: printerURI, redirects: 1,
 			redirectURI: "http://[invalid", wantPPDRequests: 1,
 			wantError: "invalid PPD printer-uri",
 		},
 		{
-			name: "redirect limit", redirects: 10, wantPPDRequests: 10,
+			name: "redirect limit", printerURI: printerURI, redirects: 10, wantPPDRequests: 10,
 			wantError: "too many PPD redirects",
 		},
 		{
-			name: "PPD on last allowed request", redirects: 9,
+			name: "PPD on last allowed request", printerURI: printerURI, redirects: 9,
 			wantPPDRequests: 10, wantPPD: []byte(ppd),
+		},
+		{
+			name: "empty printer URI", attributesStatus: goipp.StatusErrorBadRequest,
+			wantError: "IPP: client-error-bad-request",
 		},
 	}
 
@@ -174,13 +204,13 @@ func TestGetCUPSPrinterConfiguration(t *testing.T) {
 				}
 
 				wantOp := goipp.OpCupsGetPpd
-				wantURI := printerURI
+				wantURI := test.printerURI
 				wantPath := "/"
 				wantHost := initialHost
 				status := test.ppdStatus
 				if requestIndex == 0 {
 					wantOp = goipp.OpGetPrinterAttributes
-					status = goipp.StatusOk
+					status = test.attributesStatus
 				} else if requestIndex <= test.redirects {
 					status = goipp.StatusCupsSeeOther
 				}
@@ -249,7 +279,7 @@ func TestGetCUPSPrinterConfiguration(t *testing.T) {
 			client := NewClient(u, nil)
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			configuration, data, err := client.GetCUPSPrinterConfiguration(ctx, printerURI)
+			configuration, err := client.GetCUPSPrinterConfiguration(ctx, test.printerURI)
 			if got := int(requestCount.Load()) - 1; got != test.wantPPDRequests {
 				t.Errorf("PPD requests: got %d, want %d", got, test.wantPPDRequests)
 			}
@@ -257,8 +287,8 @@ func TestGetCUPSPrinterConfiguration(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), test.wantError) {
 					t.Fatalf("Expected error containing %q, got %v", test.wantError, err)
 				}
-				if configuration != nil || data != nil {
-					t.Error("Expected nil configuration and PPD on error")
+				if configuration != nil {
+					t.Error("Expected nil configuration on error")
 				}
 				return
 			}
@@ -282,9 +312,6 @@ func TestGetCUPSPrinterConfiguration(t *testing.T) {
 				if !reflect.DeepEqual(got, want) {
 					t.Errorf("%s: got %#v, want %#v", field.Name, got, want)
 				}
-			}
-			if !reflect.DeepEqual(data, test.wantPPD) {
-				t.Errorf("PPD: got %q, want %q", data, test.wantPPD)
 			}
 		})
 	}
