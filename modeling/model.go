@@ -56,10 +56,6 @@ type Model struct {
 	clsQuery           *cpython.Object // query.Query constructor
 	clsDateTimeFromISO *cpython.Object // datetime.datetime.fromisoformat
 
-	// Python hooks for eSCL
-	esclOnScanJobsRequestScriptlet      *cpython.Object
-	esclOnNextDocumentResponseScriptlet *cpython.Object
-
 	// eSCL state
 	esclScanSettings escl.ScanSettings
 }
