@@ -194,6 +194,7 @@ func (filter *Filter) Next() (DocumentFile, error) {
 		return nil, err
 	}
 
+	filter.curfile = file
 	return file, nil
 }
 
