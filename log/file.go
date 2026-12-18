@@ -148,7 +148,7 @@ func (bk *backendFile) rotate() {
 	//   file.log.2.gz -> file.log.3.gz
 	//   file.log.1.gz -> file.log.2.gz
 	//   file.log.0.gz -> file.log.1.gz
-	if bk.backups > 1 {
+	if bk.backups > 0 {
 		prev := bk.backupName(strconv.Itoa(bk.backups - 1))
 		for i := bk.backups - 1; i > 0; i-- {
 			next := bk.backupName(strconv.Itoa(i - 1))
