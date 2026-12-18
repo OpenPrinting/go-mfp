@@ -113,6 +113,6 @@ func (urlres *urlResolver) putDNSSDResolver() {
 	if urlres.usecnt == 0 {
 		urlres.res.Close()
 		urlres.res = nil
-		urlres.closewait.Done()
 	}
+	urlres.closewait.Done()
 }
