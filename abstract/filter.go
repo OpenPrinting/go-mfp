@@ -268,5 +268,6 @@ func (file *filterDocumentFile) close() {
 	file.pipeline.Close()
 	if file.encoder != nil {
 		file.encoder.Close()
+		file.encoder = nil
 	}
 }
