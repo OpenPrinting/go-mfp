@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/OpenPrinting/go-mfp/abstract"
-	"github.com/OpenPrinting/go-mfp/transport"
 )
 
 func TestCancelUnknownJobDeadlock(t *testing.T) {
@@ -27,13 +26,13 @@ func TestCancelUnknownJobDeadlock(t *testing.T) {
 		BasePath: "/wsscan",
 	})
 
-	ts := httptest.NewServer(transport.NewServer(t.Context(), nil, srv))
+	ts := httptest.NewServer(srv)
 	defer ts.Close()
 
 	// Send CancelJobRequest for a nonexistent JobID.
 	reqMsg := Message{
 		Header: Header{
-			Action:    ActCancelJobRequest,
+			Action:    ActCancelJob,
 			MessageID: "urn:uuid:00000000-0000-0000-0000-000000000001",
 		},
 		Body: &CancelJobRequest{JobID: 999},
@@ -62,7 +61,7 @@ func TestCancelUnknownJobDeadlock(t *testing.T) {
 		defer close(done)
 		statusReq := Message{
 			Header: Header{
-				Action:    ActGetScannerElementsRequest,
+				Action:    ActGetScannerElements,
 				MessageID: "urn:uuid:00000000-0000-0000-0000-000000000002",
 			},
 			Body: &GetScannerElementsRequest{
