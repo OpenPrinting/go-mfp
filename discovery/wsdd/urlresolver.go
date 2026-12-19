@@ -11,6 +11,7 @@ package wsdd
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"net/url"
 	"sync"
 
@@ -18,13 +19,19 @@ import (
 	"github.com/OpenPrinting/go-mfp/log"
 )
 
+type hostResolver interface {
+	LookupHost(ctx context.Context, ifidx int, host string) ([]netip.Addr, error)
+	Close()
+}
+
 // urlResolver resolves symbolic URLs into the IP literal URLs.
 type urlResolver struct {
-	res       *dnssd.Resolver // DNSSD Resolver, shared
-	usecnt    int             // Use count
-	lock      sync.Mutex      // Access lock
-	closing   bool            // Closing in progress
-	closewait sync.WaitGroup  // For urlResolver.Close
+	res         hostResolver // DNSSD Resolver, shared
+	newResolver func() (hostResolver, error)
+	usecnt      int            // Use count
+	lock        sync.Mutex     // Access lock
+	closing     bool           // Closing in progress
+	closewait   sync.WaitGroup // For urlResolver.Close
 }
 
 // newURLResolver creates new urlResolver.
@@ -80,8 +87,8 @@ func (urlres *urlResolver) Resolve(ctx context.Context,
 	return urls
 }
 
-// getDNSSDResolver returns the dnssd.Resolver.
-func (urlres *urlResolver) getDNSSDResolver() (*dnssd.Resolver, error) {
+// getDNSSDResolver returns the hostResolver.
+func (urlres *urlResolver) getDNSSDResolver() (hostResolver, error) {
 	urlres.lock.Lock()
 	defer urlres.lock.Unlock()
 
@@ -91,8 +98,15 @@ func (urlres *urlResolver) getDNSSDResolver() (*dnssd.Resolver, error) {
 	}
 
 	if urlres.res == nil {
+		newRes := urlres.newResolver
+		if newRes == nil {
+			newRes = func() (hostResolver, error) {
+				return dnssd.NewResolver()
+			}
+		}
+
 		var err error
-		urlres.res, err = dnssd.NewResolver()
+		urlres.res, err = newRes()
 		if err != nil {
 			return nil, err
 		}
