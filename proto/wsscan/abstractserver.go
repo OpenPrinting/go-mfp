@@ -394,7 +394,7 @@ func (srv *AbstractServer) handleCancelJobRequest(
 
 	srv.lock.Lock()
 	job := srv.jobs.get(req.JobID)
-	active := job.state == JobStateProcessing
+	active := job != nil && job.state == JobStateProcessing
 	srv.lock.Unlock()
 
 	if !active {
