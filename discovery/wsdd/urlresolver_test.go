@@ -11,7 +11,6 @@ package wsdd
 import (
 	"context"
 	"net/netip"
-	"net/url"
 	"sync"
 	"testing"
 	"time"
@@ -49,7 +48,7 @@ func TestURLResolverCloseWithConcurrentHolders(t *testing.T) {
 	u := urlParse("http://printer.local:8080/wsd")
 
 	var wg sync.WaitGroup
-	for range 2 {
+	for i := 0; i < 2; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
