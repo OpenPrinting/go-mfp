@@ -205,9 +205,11 @@ func TestParseFileHeader(t *testing.T) {
 			err:      ErrFileTooLarge,
 		},
 		{
+			// Zero count: read until EOF
 			operands: []string{"0", "dfA001host"},
 			maxsize:  1000,
-			err:      ErrBadFileHeader,
+			count:    0,
+			name:     "dfA001host",
 		},
 		{
 			operands: []string{"-5", "dfA001host"},
@@ -320,6 +322,64 @@ func TestReadFileBody(t *testing.T) {
 			t.Errorf("%q: rest mismatch:\n"+
 				"expected: %q\n"+
 				"present:  %q", test.in, test.rest, rest)
+		}
+	}
+}
+
+// TestReadFileToEOF tests readFileToEOF
+func TestReadFileToEOF(t *testing.T) {
+	type testData struct {
+		in      string
+		maxsize int64
+		data    string
+		err     error
+	}
+
+	tests := []testData{
+		{
+			in:      "hello",
+			maxsize: 100,
+			data:    "hello",
+		},
+		{
+			// Zero octets are part of the data,
+			// no terminator expected
+			in:      "a\x00b\x00",
+			maxsize: 100,
+			data:    "a\x00b\x00",
+		},
+		{
+			in:      "hello",
+			maxsize: 5,
+			data:    "hello",
+		},
+		{
+			in:      "",
+			maxsize: 5,
+			data:    "",
+		},
+		{
+			in:      "hello!",
+			maxsize: 5,
+			err:     ErrFileTooLarge,
+		},
+	}
+
+	for _, test := range tests {
+		data, err := readFileToEOF(strings.NewReader(test.in),
+			test.maxsize)
+
+		if err != test.err {
+			t.Errorf("%q: error mismatch:\n"+
+				"expected: %v\n"+
+				"present:  %v", test.in, test.err, err)
+			continue
+		}
+
+		if string(data) != test.data {
+			t.Errorf("%q: data mismatch:\n"+
+				"expected: %q\n"+
+				"present:  %q", test.in, test.data, data)
 		}
 	}
 }

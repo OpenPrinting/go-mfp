@@ -147,8 +147,9 @@ func parseLine(line []byte) (code byte, operands []string, err error) {
 // parseFileHeader parses operands of the control file or data
 // file subcommand, which are "count SP name".
 //
-// count must be a positive decimal number not exceeding maxsize.
-// Zero count ("read until EOF") is not supported.
+// count must be a non-negative decimal number not exceeding maxsize.
+// Zero count means that the file contents continues until the
+// end of connection (LPRng extension); see readFileToEOF.
 func parseFileHeader(operands []string, maxsize int64) (
 	count int64, name string, err error) {
 
@@ -157,7 +158,7 @@ func parseFileHeader(operands []string, maxsize int64) (
 	}
 
 	count, err = strconv.ParseInt(operands[0], 10, 64)
-	if err != nil || count <= 0 {
+	if err != nil || count < 0 {
 		return 0, "", ErrBadFileHeader
 	}
 
@@ -191,4 +192,23 @@ func readFileBody(r io.Reader, count int64) ([]byte, error) {
 	}
 
 	return data[:count], nil
+}
+
+// readFileToEOF reads the file contents of unspecified length,
+// announced with the zero count. The file continues until the
+// end of stream and has no terminating zero octet.
+//
+// It returns ErrFileTooLarge if the file exceeds maxsize bytes.
+func readFileToEOF(r io.Reader, maxsize int64) ([]byte, error) {
+	var buf bytes.Buffer
+
+	n, err := io.CopyN(&buf, r, maxsize+1)
+	switch {
+	case err == nil && n > maxsize:
+		return nil, ErrFileTooLarge
+	case err != nil && err != io.EOF:
+		return nil, err
+	}
+
+	return buf.Bytes(), nil
 }
