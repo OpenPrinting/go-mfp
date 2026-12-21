@@ -45,7 +45,7 @@ func TestParseControlFile(t *testing.T) {
 				User:    "go-mfp",
 				JobName: "report.pdf",
 				Documents: []Document{
-					{'l', "dfA123myhost", "report.pdf"},
+					{'l', "dfA123myhost", "report.pdf", 1},
 				},
 			},
 		},
@@ -71,10 +71,8 @@ func TestParseControlFile(t *testing.T) {
 				JobName: "job",
 				Banner:  true,
 				Documents: []Document{
-					{'f', "dfA001host", "a.txt"},
-					{'f', "dfA001host", "a.txt"},
-					{'f', "dfB001host", "b.txt"},
-					{'f', "dfB001host", "b.txt"},
+					{'f', "dfA001host", "a.txt", 2},
+					{'f', "dfB001host", "b.txt", 2},
 				},
 			},
 		},
@@ -89,9 +87,8 @@ func TestParseControlFile(t *testing.T) {
 				"pdfB001host\n",
 			cf: &ControlFile{
 				Documents: []Document{
-					{'o', "dfA001host", "a.ps"},
-					{'o', "dfA001host", "a.ps"},
-					{'p', "dfB001host", "b.txt"},
+					{'o', "dfA001host", "a.ps", 2},
+					{'p', "dfB001host", "b.txt", 1},
 				},
 			},
 		},
@@ -115,7 +112,7 @@ func TestParseControlFile(t *testing.T) {
 				Host: "host",
 				User: "root",
 				Documents: []Document{
-					{'v', "dfA001host", ""},
+					{'v', "dfA001host", "", 1},
 				},
 			},
 		},
@@ -126,17 +123,43 @@ func TestParseControlFile(t *testing.T) {
 				"odf7\npdf8\nrdf9\ntdf10\nvdf11\n",
 			cf: &ControlFile{
 				Documents: []Document{
-					{'c', "df1", ""},
-					{'d', "df2", ""},
-					{'f', "df3", ""},
-					{'g', "df4", ""},
-					{'l', "df5", ""},
-					{'n', "df6", ""},
-					{'o', "df7", ""},
-					{'p', "df8", ""},
-					{'r', "df9", ""},
-					{'t', "df10", ""},
-					{'v', "df11", ""},
+					{'c', "df1", "", 1},
+					{'d', "df2", "", 1},
+					{'f', "df3", "", 1},
+					{'g', "df4", "", 1},
+					{'l', "df5", "", 1},
+					{'n', "df6", "", 1},
+					{'o', "df7", "", 1},
+					{'p', "df8", "", 1},
+					{'r', "df9", "", 1},
+					{'t', "df10", "", 1},
+					{'v', "df11", "", 1},
+				},
+			},
+		},
+
+		{
+			// Only consecutive identical print lines
+			// are merged; a different format, an N line
+			// in between or a gap keep documents separate
+			name: "copies-not-merged",
+			in: "ldfA\n" +
+				"fdfA\n" +
+				"ldfA\n" +
+				"NfirstA\n" +
+				"ldfA\n" +
+				"ldfB\n" +
+				"ldfA\n" +
+				"ldfA\n" +
+				"ldfA\n",
+			cf: &ControlFile{
+				Documents: []Document{
+					{'l', "dfA", "firstA", 1},
+					{'f', "dfA", "firstA", 1},
+					{'l', "dfA", "firstA", 1},
+					{'l', "dfA", "", 1},
+					{'l', "dfB", "", 1},
+					{'l', "dfA", "", 3},
 				},
 			},
 		},
@@ -178,15 +201,15 @@ func TestControlFileTitle(t *testing.T) {
 		{
 			ControlFile{
 				JobName:   "job",
-				Documents: []Document{{'l', "df1", "doc"}},
+				Documents: []Document{{'l', "df1", "doc", 1}},
 			},
 			"job",
 		},
 		{
 			ControlFile{
 				Documents: []Document{
-					{'l', "df1", ""},
-					{'l', "df2", "doc"},
+					{'l', "df1", "", 1},
+					{'l', "df2", "doc", 1},
 				},
 			},
 			"doc",
@@ -206,11 +229,11 @@ func TestControlFileTitle(t *testing.T) {
 func TestControlFileDataFiles(t *testing.T) {
 	cf := ControlFile{
 		Documents: []Document{
-			{'l', "dfA", ""},
-			{'l', "dfA", ""},
-			{'f', "dfB", ""},
-			{'l', "dfA", ""},
-			{'o', "dfC", ""},
+			{'l', "dfA", "", 1},
+			{'l', "dfA", "", 1},
+			{'f', "dfB", "", 1},
+			{'l', "dfA", "", 1},
+			{'o', "dfC", "", 1},
 		},
 	}
 

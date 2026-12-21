@@ -407,11 +407,16 @@ func (srv *Server) printJob(ctx context.Context, queue string,
 			title = cf.Title()
 		}
 
-		log.Debug(ctx, "document %d/%d: format=%q file=%q name=%q",
-			i+1, len(cf.Documents), doc.Format, doc.DataFile,
-			doc.Name)
+		log.Debug(ctx, "document %d/%d: format=%q file=%q name=%q "+
+			"copies=%d", i+1, len(cf.Documents), doc.Format,
+			doc.DataFile, doc.Name, doc.Copies)
 
-		jb := &jobBackend{ctx: ctx, backend: srv.backend, title: title}
+		jb := &jobBackend{
+			ctx:     ctx,
+			backend: srv.backend,
+			title:   title,
+			copies:  doc.Copies,
+		}
 		p := ieee1284.NewPrinter(ctx, jb)
 		p.Write(data[doc.DataFile])
 		p.Flush()
@@ -426,12 +431,14 @@ func (srv *Server) printJob(ctx context.Context, queue string,
 
 // jobBackend wraps the Server's backend for a single LPD
 // document. It supplies the job name from the control file,
-// if PJL didn't provide one, and drains the document if the
-// Server has no backend.
+// if PJL didn't provide one, applies the number of copies
+// requested by the control file, and drains the document if
+// the Server has no backend.
 type jobBackend struct {
 	ctx     context.Context  // Logging context
 	backend abstract.Printer // Real backend; may be nil
 	title   string           // Fallback job name
+	copies  int              // Copies requested by control file
 	count   int              // Count of delivered documents
 }
 
@@ -443,6 +450,16 @@ func (jb *jobBackend) PrintDocument(params abstract.PrinterRequest,
 
 	if params.JobName == "" {
 		params.JobName = jb.title
+	}
+
+	// LPD copies repeat the whole data file, so if PJL
+	// requested copies as well, they multiply.
+	if jb.copies > 1 {
+		if params.Copies > 0 {
+			params.Copies *= jb.copies
+		} else {
+			params.Copies = jb.copies
+		}
 	}
 
 	log.Debug(jb.ctx, "print: format=%q name=%q copies=%d",

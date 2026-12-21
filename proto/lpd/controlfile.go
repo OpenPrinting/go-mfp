@@ -31,13 +31,16 @@ type ControlFile struct {
 
 // Document represents a single print line of the control file.
 //
-// The same data file may be referenced multiple times. Each
-// reference is a separate Document; this is how BSD lpr
-// requests multiple copies.
+// The same data file may be referenced multiple times. This is
+// how BSD lpr requests multiple copies: lpr -#N repeats the print
+// line N times in a row. Such consecutive identical print lines
+// are merged into a single Document with Copies set to N.
+// Non-consecutive references remain separate Documents.
 type Document struct {
 	Format   byte   // Format letter: 'l', 'f', 'o', ...
 	DataFile string // Data file name
 	Name     string // 'N' line: source file name, if any
+	Copies   int    // Number of copies, always >= 1
 }
 
 // IsRaw reports if the document should be printed as is
@@ -120,10 +123,21 @@ func ParseControlFile(data []byte) (*ControlFile, error) {
 					lineno+1, ErrNoDataFileName)
 			}
 
+			if n := len(cf.Documents); n > 0 {
+				prev := &cf.Documents[n-1]
+				if prev.Format == cmd &&
+					prev.DataFile == arg &&
+					prev.Name == pendingName {
+					prev.Copies++
+					continue
+				}
+			}
+
 			cf.Documents = append(cf.Documents, Document{
 				Format:   cmd,
 				DataFile: arg,
 				Name:     pendingName,
+				Copies:   1,
 			})
 		}
 	}
