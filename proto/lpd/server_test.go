@@ -231,6 +231,30 @@ func TestServerReceiveJob(t *testing.T) {
 		},
 
 		{
+			// Zero count: data file continues until
+			// the end of connection (LPRng)
+			name: "data-until-eof",
+			script: func(c *testClient) {
+				c.send("\x02lp\n")
+				c.expect(ack)
+				c.file(SubcmdControlFile, "cfA005host",
+					"Jjob\nldfA005host\n")
+				c.send("\x030 dfA005host\n")
+				c.expect(ack)
+				c.send("Hello,\x00printer!\n")
+			},
+			docs: []capturedDoc{
+				{
+					abstract.PrinterRequest{
+						Format:  "text/plain",
+						JobName: "job",
+					},
+					"Hello,\x00printer!\n",
+				},
+			},
+		},
+
+		{
 			// Unreferenced data file is ignored
 			name: "unreferenced-data-file",
 			script: func(c *testClient) {
@@ -347,11 +371,27 @@ func TestServerReceiveJobErrors(t *testing.T) {
 		},
 
 		{
-			name: "zero-length-file",
+			// Unbounded length is not allowed
+			// for the control file
+			name: "zero-length-control-file",
 			script: func(c *testClient) {
 				c.send("\x02lp\n")
 				c.expect(ack)
+				c.send("\x020 cfA001host\n")
+				c.expect(nack)
+			},
+		},
+
+		{
+			name: "zero-length-data-file-too-large",
+			opts: ServerOptions{MaxJobSize: 30},
+			script: func(c *testClient) {
+				c.send("\x02lp\n")
+				c.expect(ack)
+				c.file(SubcmdControlFile, "cfA001host", control)
 				c.send("\x030 dfA001host\n")
+				c.expect(ack)
+				c.send("1234567") // 30 - 24 + 1 bytes
 				c.expect(nack)
 			},
 		},

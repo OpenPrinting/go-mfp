@@ -306,8 +306,13 @@ func (srv *Server) receiveJob(ctx context.Context,
 		}
 
 		count, name, err := parseFileHeader(operands, remaining)
-		if err == nil && sub == SubcmdDataFile &&
-			len(data) >= maxDataFiles {
+		switch {
+		case err != nil:
+		case count == 0 && sub == SubcmdControlFile:
+			// Unbounded length is allowed only for the
+			// data file, as it must be the last one.
+			err = ErrBadFileHeader
+		case sub == SubcmdDataFile && len(data) >= maxDataFiles:
 			err = errors.New("lpd: too many data files")
 		}
 
@@ -321,15 +326,22 @@ func (srv *Server) receiveJob(ctx context.Context,
 			return
 		}
 
-		body, err := readFileBody(r, count)
+		var body []byte
+		if count > 0 {
+			body, err = readFileBody(r, count)
+		} else {
+			body, err = readFileToEOF(r, remaining)
+		}
+
 		if err != nil {
 			log.Error(ctx, "receive-job: %s %q: %s", sub, name, err)
 			conn.reply(nack)
 			return
 		}
 
-		log.Debug(ctx, "receive-job: %s %q: %d bytes", sub, name, count)
-		remaining -= count
+		log.Debug(ctx, "receive-job: %s %q: %d bytes",
+			sub, name, len(body))
+		remaining -= int64(len(body))
 
 		if sub == SubcmdControlFile {
 			// Some clients (OS/2) send multiple control
@@ -342,6 +354,11 @@ func (srv *Server) receiveJob(ctx context.Context,
 					name)
 			}
 			data[name] = body
+		}
+
+		if count == 0 {
+			conn.reply(ack)
+			break
 		}
 
 		if !conn.reply(ack) {
