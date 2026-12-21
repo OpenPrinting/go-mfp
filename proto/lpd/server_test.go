@@ -210,13 +210,7 @@ func TestServerReceiveJob(t *testing.T) {
 					abstract.PrinterRequest{
 						Format:  "application/pdf",
 						JobName: "a.pdf",
-					},
-					"%PDF-1.4 a",
-				},
-				{
-					abstract.PrinterRequest{
-						Format:  "application/pdf",
-						JobName: "a.pdf",
+						Copies:  2,
 					},
 					"%PDF-1.4 a",
 				},
