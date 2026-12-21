@@ -25,6 +25,7 @@ import (
 	"github.com/OpenPrinting/go-mfp/internal/testutils"
 	"github.com/OpenPrinting/go-mfp/log"
 	"github.com/OpenPrinting/go-mfp/modeling"
+	"github.com/OpenPrinting/go-mfp/proto/lpd"
 	"github.com/OpenPrinting/go-mfp/transport"
 	"github.com/OpenPrinting/go-mfp/transport/urilib"
 )
@@ -151,7 +152,10 @@ func simulate(ctx context.Context, model *modeling.Model,
 			addr := fmt.Sprintf("localhost:%d", ports.LPDPort)
 			log.Info(ctx, "  lpd://%s", addr)
 
-			defer ports.LPDListener.Close()
+			srvr := lpd.NewServer(ctx, nil, lpd.ServerOptions{})
+			go srvr.Serve(ports.LPDListener)
+
+			defer srvr.Close()
 		}
 
 		if ports.AppSocketListener != nil {
