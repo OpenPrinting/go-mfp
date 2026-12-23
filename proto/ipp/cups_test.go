@@ -230,10 +230,6 @@ func TestCupsRequests(t *testing.T) {
 						Tag: goipp.TagPrinterGroup,
 						Attrs: []goipp.Attribute{
 							goipp.MakeAttribute(
-								"printer-geo-location",
-								goipp.TagUnknown,
-								goipp.Void{}),
-							goipp.MakeAttribute(
 								"printer-is-shared",
 								goipp.TagBoolean,
 								goipp.Boolean(false)),
@@ -241,14 +237,6 @@ func TestCupsRequests(t *testing.T) {
 								"printer-organization",
 								goipp.TagText,
 								goipp.String("Example")),
-							goipp.MakeAttribute(
-								"requesting-user-name-allowed",
-								goipp.TagDeleteAttr,
-								goipp.Void{}),
-							goipp.MakeAttribute(
-								"requesting-user-name-denied",
-								goipp.TagDeleteAttr,
-								goipp.Void{}),
 						},
 					},
 				},

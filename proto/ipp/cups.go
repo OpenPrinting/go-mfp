@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -1009,6 +1010,11 @@ func (rq *CUPSAddModifyPrinterRequest) Encode() *goipp.Message {
 
 	if rq.Printer != nil {
 		printerAttrs := enc.Encode(rq.Printer)
+		// Omit unset fields on partial updates. The generic encoder
+		// emits out-of-band values such as delete-attribute for nil ACLs.
+		printerAttrs = slices.DeleteFunc(printerAttrs, func(attr goipp.Attribute) bool {
+			return attr.Values[0].T.Type() == goipp.TypeVoid
+		})
 		if len(printerAttrs) != 0 {
 			groups.Add(goipp.Group{
 				Tag:   goipp.TagPrinterGroup,
