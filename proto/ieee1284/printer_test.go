@@ -96,6 +96,10 @@ func docFormat(r docResult) DocFormat {
 		return DocFormatPCLXL
 	case "text/plain":
 		return DocFormatPlainText
+	case "image/pwg-raster":
+		return DocFormatPWGRaster
+	case "image/urf":
+		return DocFormatURF
 	default:
 		return DocFormatUnknown
 	}

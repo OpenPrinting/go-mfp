@@ -24,6 +24,8 @@ const (
 	DocFormatPCL                         // PCL 5
 	DocFormatPCLXL                       // PCL-XL / PCL 6
 	DocFormatPlainText                   // Plain text
+	DocFormatPWGRaster                   // PWG Raster
+	DocFormatURF                         // Apple Raster (URF)
 )
 
 // MIME returns the MIME type string for the document format.
@@ -39,6 +41,10 @@ func (f DocFormat) MIME() string {
 		return "application/vnd.hp-pclxl"
 	case DocFormatPlainText:
 		return "text/plain"
+	case DocFormatPWGRaster:
+		return "image/pwg-raster"
+	case DocFormatURF:
+		return "image/urf"
 	default:
 		return "application/octet-stream"
 	}
@@ -57,6 +63,10 @@ func (f DocFormat) String() string {
 		return "PCL-XL"
 	case DocFormatPlainText:
 		return "Plain Text"
+	case DocFormatPWGRaster:
+		return "PWG Raster"
+	case DocFormatURF:
+		return "URF"
 	default:
 		return "Unknown"
 	}
@@ -74,6 +84,8 @@ var magicTable = []magicEntry{
 	{[]byte("%!PS"), DocFormatPostScript},
 	{[]byte("%PDF-"), DocFormatPDF},
 	{[]byte(") HP-PCL XL"), DocFormatPCLXL},
+	{[]byte("RaS2PwgRaster\x00"), DocFormatPWGRaster},
+	{[]byte("UNIRAST\x00"), DocFormatURF},
 }
 
 // detectFormatByMagic detects a document format by magic byte prefix.

@@ -23,6 +23,9 @@ func TestDetectFormatByMagic(t *testing.T) {
 		{"PCL-XL", []byte(") HP-PCL XL;2;0\n"), DocFormatPCLXL},
 		{"PCL5 ESC-E", []byte{0x1b, 'E'}, DocFormatPCL},
 		{"PCL5 ESC-command", []byte{0x1b, '&', 'l', '1', 'O'}, DocFormatPCL},
+		{"PWG Raster", []byte("RaS2PwgRaster\x00\x00\x00"), DocFormatPWGRaster},
+		{"CUPS Raster", []byte("RaS2\x00\x00\x00\x00"), DocFormatUnknown},
+		{"URF", []byte("UNIRAST\x00\x00\x00\x00\x01"), DocFormatURF},
 		{"Unknown", []byte("Hello, World!"), DocFormatUnknown},
 		{"Empty", []byte{}, DocFormatUnknown},
 	}
@@ -79,6 +82,8 @@ func TestDocFormatString(t *testing.T) {
 		{DocFormatPCL, "PCL"},
 		{DocFormatPCLXL, "PCL-XL"},
 		{DocFormatPlainText, "Plain Text"},
+		{DocFormatPWGRaster, "PWG Raster"},
+		{DocFormatURF, "URF"},
 	}
 
 	for _, tt := range tests {

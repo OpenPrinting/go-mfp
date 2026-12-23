@@ -120,6 +120,50 @@ func TestParserRawPostScript(t *testing.T) {
 	}
 }
 
+func TestParserRawRaster(t *testing.T) {
+	binary := []byte{0x00, 0x04, 0x1b, 'E', 0xff, 0x04, 0x00}
+
+	tests := []struct {
+		name   string
+		header string
+		format DocFormat
+	}{
+		{"PWG Raster", "RaS2PwgRaster\x00", DocFormatPWGRaster},
+		{"URF", "UNIRAST\x00", DocFormatURF},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := newTestContext()
+			var results []docResult
+			p := NewPrinter(ctx, testHandler(&results))
+
+			var doc bytes.Buffer
+			doc.WriteString(tt.header)
+			for i := 0; i < 200; i++ {
+				doc.Write(binary)
+			}
+
+			writeInChunks(t, p, doc.Bytes(), 512)
+			p.Flush()
+
+			if len(results) != 1 {
+				t.Fatalf("expected 1 document, got %d",
+					len(results))
+			}
+			if docFormat(results[0]) != tt.format {
+				t.Errorf("format = %v, want %v",
+					docFormat(results[0]), tt.format)
+			}
+			if !bytes.Equal(results[0].data, doc.Bytes()) {
+				t.Errorf("document data mismatch: "+
+					"got %d bytes, want %d",
+					len(results[0].data), doc.Len())
+			}
+		})
+	}
+}
+
 // TestParserMultipleJobs tests two back-to-back PJL jobs in a
 // single stream.
 func TestParserMultipleJobs(t *testing.T) {
