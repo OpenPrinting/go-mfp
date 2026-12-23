@@ -41,13 +41,19 @@ func TestCUPS(t *testing.T) {
 
 func TestCUPSAddModifyPrinterPPD(t *testing.T) {
 	const printerURI = "ipp://localhost/printers/Test"
+	withMonitor := &ipp.CUPSPrinterConfiguration{
+		PrinterInfo: optional.New("Test printer"),
+		PortMonitor: optional.New("none"),
+		PPD:         []byte("configuration PPD"),
+	}
 
 	tests := []struct {
 		name          string
 		configuration *ipp.CUPSPrinterConfiguration
 		printerURI    string
-		status        goipp.Status
+		statuses      []goipp.Status
 		want          string
+		wantMonitor   string
 		wantError     string
 	}{
 		{
@@ -65,14 +71,50 @@ func TestCUPSAddModifyPrinterPPD(t *testing.T) {
 		},
 		{name: "nil configuration", printerURI: printerURI},
 		{
-			name: "empty printer URI", status: goipp.StatusErrorBadRequest,
+			name: "empty printer URI", statuses: []goipp.Status{goipp.StatusErrorBadRequest},
 			configuration: &ipp.CUPSPrinterConfiguration{},
 			wantError:     "IPP: client-error-bad-request",
+		},
+		{
+			name: "PPD then port-monitor", printerURI: printerURI,
+			configuration: withMonitor, want: "configuration PPD", wantMonitor: "none",
+			statuses: []goipp.Status{goipp.StatusOk, goipp.StatusOk},
+		},
+		{
+			name: "port-monitor without PPD", printerURI: printerURI,
+			configuration: &ipp.CUPSPrinterConfiguration{
+				PrinterInfo: optional.New("Test printer"),
+				PortMonitor: optional.New("bcp"),
+			},
+			wantMonitor: "bcp",
+			statuses:    []goipp.Status{goipp.StatusOk, goipp.StatusOk},
+		},
+		{
+			name: "first request failed", printerURI: printerURI,
+			configuration: withMonitor, want: "configuration PPD", wantMonitor: "none",
+			statuses:  []goipp.Status{goipp.StatusErrorBadRequest},
+			wantError: "IPP: client-error-bad-request",
+		},
+		{
+			name: "port-monitor failed", printerURI: printerURI,
+			configuration: withMonitor, want: "configuration PPD", wantMonitor: "none",
+			statuses:  []goipp.Status{goipp.StatusOk, goipp.StatusErrorNotPossible},
+			wantError: "setting port-monitor: IPP: client-error-not-possible",
 		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			if test.statuses == nil {
+				test.statuses = []goipp.Status{goipp.StatusOk}
+			}
+			var requests atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				i := int(requests.Add(1)) - 1
+				if i >= len(test.statuses) {
+					t.Errorf("Unexpected request %d", i+1)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
 				rq := &goipp.Message{}
 				if err := rq.Decode(r.Body); err != nil {
 					t.Error(err)
@@ -83,10 +125,25 @@ func TestCUPSAddModifyPrinterPPD(t *testing.T) {
 				if err != nil {
 					t.Error(err)
 				}
-				if string(body) != test.want {
-					t.Errorf("PPD body: got %q, want %q", body, test.want)
+				wantBody := test.want
+				if test.wantMonitor != "" {
+					want := goipp.MakeAttribute("printer-info", goipp.TagText, goipp.String("Test printer"))
+					if i == 1 {
+						want = goipp.MakeAttribute("port-monitor", goipp.TagName, goipp.String(test.wantMonitor))
+						wantBody = ""
+					}
+					if !rq.Printer.Equal(goipp.Attributes{want}) {
+						t.Errorf("Request %d: got %v, want only %v", i+1, rq.Printer, want)
+					}
+					var op ipp.CUPSAddModifyPrinterRequest
+					if err := op.Decode(rq, nil); err != nil || op.PrinterURI != printerURI || rq.Code != goipp.Code(op.GetOp()) {
+						t.Errorf("Unexpected request %d: %v, %q, %v", i+1, rq.Code, op.PrinterURI, err)
+					}
 				}
-				rsp := goipp.NewResponse(rq.Version, test.status, rq.RequestID)
+				if string(body) != wantBody {
+					t.Errorf("PPD body: got %q, want %q", body, wantBody)
+				}
+				rsp := goipp.NewResponse(rq.Version, test.statuses[i], rq.RequestID)
 				w.Header().Set("Content-Type", "application/ipp")
 				if err := rsp.Encode(w); err != nil {
 					t.Error(err)
@@ -99,6 +156,14 @@ func TestCUPSAddModifyPrinterPPD(t *testing.T) {
 			}
 			client := NewClient(u, nil)
 			err = client.CUPSAddModifyPrinter(context.Background(), test.printerURI, test.configuration)
+			if got := int(requests.Load()); got != len(test.statuses) {
+				t.Errorf("Requests: got %d, want %d", got, len(test.statuses))
+			}
+			if cfg := test.configuration; cfg != nil {
+				if optional.Get(cfg.PortMonitor) != test.wantMonitor || string(cfg.PPD) != test.want {
+					t.Error("Caller configuration changed")
+				}
+			}
 			if test.wantError != "" {
 				if err == nil || err.Error() != test.wantError {
 					t.Fatalf("Expected error %q, got %v", test.wantError, err)

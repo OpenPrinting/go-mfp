@@ -51,7 +51,34 @@ func (c *Client) PrinterURI(name string) string {
 
 // CUPSAddModifyPrinter adds or modifies the specified print queue.
 // The associated PPD file, if any, is supplied in attrs.PPD.
+// If PortMonitor is set, it is applied in a separate request. If that
+// request fails, the other changes have already been applied.
 func (c *Client) CUPSAddModifyPrinter(
+	ctx context.Context,
+	printerURI string,
+	attrs *ipp.CUPSPrinterConfiguration,
+) error {
+	if attrs == nil || attrs.PortMonitor == nil {
+		return c.cupsAddModifyPrinter(ctx, printerURI, attrs)
+	}
+
+	// CUPS validates port-monitor against the queue's installed PPD
+	// before processing the PPD supplied in the request.
+	config := *attrs
+	config.PortMonitor = nil
+	if err := c.cupsAddModifyPrinter(ctx, printerURI, &config); err != nil {
+		return err
+	}
+
+	monitor := &ipp.CUPSPrinterConfiguration{PortMonitor: attrs.PortMonitor}
+	if err := c.cupsAddModifyPrinter(ctx, printerURI, monitor); err != nil {
+		return fmt.Errorf("setting port-monitor: %w", err)
+	}
+	return nil
+}
+
+// cupsAddModifyPrinter sends a single CUPS-Add-Modify-Printer request.
+func (c *Client) cupsAddModifyPrinter(
 	ctx context.Context,
 	printerURI string,
 	attrs *ipp.CUPSPrinterConfiguration,
