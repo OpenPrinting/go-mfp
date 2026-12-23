@@ -173,7 +173,22 @@ func (ep *Endpoint) Write(buf []byte) (int, error) {
 }
 
 // WriteContext is the [context.Context]-aware version of the [Endpoint.Write].
+//
+// If data doesn't fit into a single input request, it is split between
+// several requests. It returns n < len(buf) only with the non-nil error,
+// as [io.Writer] requires.
 func (ep *Endpoint) WriteContext(ctx context.Context, buf []byte) (int, error) {
+	n, err := ep.writeOnce(ctx, buf)
+	for err == nil && n < len(buf) {
+		var sz int
+		sz, err = ep.writeOnce(ctx, buf[n:])
+		n += sz
+	}
+	return n, err
+}
+
+// writeOnce writes as much data as fits into a single input request.
+func (ep *Endpoint) writeOnce(ctx context.Context, buf []byte) (int, error) {
 	// Check that Endpoint direction allows writing
 	if ep.ty == usb.EndpointOut {
 		return 0, io.ErrClosedPipe
