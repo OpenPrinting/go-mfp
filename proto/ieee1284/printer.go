@@ -21,7 +21,7 @@ import (
 type Printer struct {
 	ctx     context.Context      // Logging context
 	state   parserState          // Current parser state
-	format  DocFormat            // Detected format of current document
+	format  string               // MIME type of current document, "" if unknown
 	buf     []byte               // Parser input buffer
 	lineBuf []byte               // Partial PJL line buffer
 	docBuf  []byte               // Accumulated document content

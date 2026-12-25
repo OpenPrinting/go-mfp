@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/OpenPrinting/go-mfp/abstract"
+	"github.com/OpenPrinting/go-mfp/imgconv"
 	"github.com/OpenPrinting/go-mfp/log"
 )
 
@@ -99,7 +100,7 @@ func (p *Printer) feedIdle() bool {
 
 	// No UEL — try magic byte detection for raw documents
 	format := detectFormatByMagic(p.buf)
-	if format != DocFormatUnknown {
+	if format != "" {
 		p.state = stateDocument
 		p.format = format
 		p.docBuf = nil
@@ -111,7 +112,7 @@ func (p *Printer) feedIdle() bool {
 	// input as plain text.
 	if isPrintableText(p.buf[0]) {
 		p.state = stateDocument
-		p.format = DocFormatPlainText
+		p.format = imgconv.MIMETypeText
 		p.docBuf = nil
 		return true
 	}
@@ -193,8 +194,8 @@ func (p *Printer) feedDocument() bool {
 		// channel.
 		if b == 0x04 {
 			switch p.format {
-			case DocFormatPostScript, DocFormatPDF,
-				DocFormatPlainText, DocFormatUnknown:
+			case imgconv.MIMETypePostScript, imgconv.MIMETypePDF,
+				imgconv.MIMETypeText, "":
 				p.docBuf = append(p.docBuf, p.buf[:i]...)
 				p.emitDocument()
 				p.buf = p.buf[i+1:] // skip Ctrl-D
@@ -204,7 +205,7 @@ func (p *Printer) feedDocument() bool {
 		}
 
 		// Check for PCL reset (ESC E) as end marker for PCL 5.
-		if b == 0x1b && p.format == DocFormatPCL {
+		if b == 0x1b && p.format == imgconv.MIMETypePCL {
 			if i+1 < len(p.buf) {
 				if p.buf[i+1] == 'E' {
 					p.docBuf = append(p.docBuf,
@@ -234,8 +235,13 @@ func (p *Printer) feedDocument() bool {
 // emitDocument calls the backend with the completed document.
 func (p *Printer) emitDocument() {
 	if p.backend != nil && len(p.docBuf) > 0 {
+		format := p.format
+		if format == "" {
+			format = imgconv.MIMETypeData
+		}
+
 		params := abstract.PrinterRequest{
-			Format:  p.format.MIME(),
+			Format:  format,
 			JobName: p.params.JobName,
 		}
 
@@ -264,7 +270,7 @@ func (p *Printer) emitDocument() {
 		}
 	}
 	p.docBuf = nil
-	p.format = DocFormatUnknown
+	p.format = ""
 }
 
 // Flush should be called when the stream ends to emit any

@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/OpenPrinting/go-mfp/imgconv"
 )
 
 // TestPJLInfoID tests that @PJL INFO ID produces the correct
@@ -157,9 +159,9 @@ func TestPJLFullJob(t *testing.T) {
 	if len(results) != 1 {
 		t.Fatalf("expected 1 document, got %d", len(results))
 	}
-	if docFormat(results[0]) != DocFormatPostScript {
+	if results[0].params.Format != imgconv.MIMETypePostScript {
 		t.Errorf("format = %v, want PostScript",
-			docFormat(results[0]))
+			results[0].params.Format)
 	}
 
 	// Verify PJL response is readable
