@@ -17,6 +17,7 @@ import (
 	"crypto/x509/pkix"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
@@ -386,6 +387,228 @@ func testAutoTLSAbortingClient(t *testing.T, tr *Transport, l net.Listener) {
 	e.Close()
 }
 
+// testAutoTLSServe runs HTTP and HTTPS servers on a top of the
+// autoTLSListener. It returns function that stops these servers.
+func testAutoTLSServe(p, e net.Listener) (stop func()) {
+	handler := func(w http.ResponseWriter, rq *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}
+
+	srvr := NewServer(context.Background(),
+		&http.Server{
+			TLSConfig: &tls.Config{
+				Certificates: []tls.Certificate{*testAutoTLSCert},
+			},
+		},
+		http.HandlerFunc(handler))
+
+	// See comments in the Server.ServeAutoTLS
+	srvr.ServeTLS(ErrListener{}, "", "")
+
+	var done sync.WaitGroup
+	done.Add(2)
+
+	go func() {
+		srvr.Serve(p)
+		done.Done()
+	}()
+
+	go func() {
+		srvr.ServeTLS(e, "", "")
+		done.Done()
+	}()
+
+	return func() {
+		srvr.Close()
+		done.Wait()
+	}
+}
+
+// testAutoTLSCheck verifies that server responds to HTTP and HTTPS requests
+func testAutoTLSCheck(t *testing.T, name string, tr *Transport, addr net.Addr) {
+	t.Helper()
+
+	clnt := NewClient(tr)
+	clnt.Timeout = 5 * time.Second
+
+	for _, scheme := range []string{"http", "https"} {
+		u := MustParseURL(fmt.Sprintf("%s://%s/", scheme, addr))
+		rq, err := NewRequest(context.Background(), "GET", u, nil)
+		if err != nil {
+			t.Errorf("%s: GET %s: %s", name, u, err)
+			continue
+		}
+
+		clnt.CloseIdleConnections()
+		rsp, err := clnt.Do(rq)
+		if err != nil {
+			t.Errorf("%s: GET %s: %s", name, u, err)
+			continue
+		}
+
+		rsp.Body.Close()
+	}
+}
+
+// testAutoTLSWaitPending waits until autoTLSListener has the specified number
+// of pending connections
+func testAutoTLSWaitPending(t *testing.T,
+	name string, atl *autoTLSListener, expected int) {
+
+	t.Helper()
+
+	pending := -1
+	for i := 0; i < 500; i++ {
+		_, _, pending = atl.testCounters()
+		if pending == expected {
+			return
+		}
+
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	t.Errorf("%s: pending connections: expected %d, present %d",
+		name, expected, pending)
+}
+
+// testAutoTLSIdleClient tests that clients that connect and don't send
+// any data don't prevent other clients from being served.
+func testAutoTLSIdleClient(t *testing.T, tr *Transport, l net.Listener) {
+	const name = "testAutoTLSIdleClient"
+	const count = 5
+
+	atl, p, e := newAutoTLSListener(l)
+	stop := testAutoTLSServe(p, e)
+	defer stop()
+
+	for i := 0; i < count; i++ {
+		conn, err := net.Dial("tcp", l.Addr().String())
+		if err != nil {
+			t.Errorf("%s: %s", name, err)
+			return
+		}
+		defer conn.Close()
+	}
+
+	testAutoTLSWaitPending(t, name, atl, count)
+	testAutoTLSCheck(t, name, tr, l.Addr())
+}
+
+// testAutoTLSResetClient tests that server survives if client connects
+// and then resets the connection without sending any data.
+func testAutoTLSResetClient(t *testing.T, tr *Transport, l net.Listener) {
+	const name = "testAutoTLSResetClient"
+
+	atl, p, e := newAutoTLSListener(l)
+	stop := testAutoTLSServe(p, e)
+	defer stop()
+
+	conn, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Errorf("%s: %s", name, err)
+		return
+	}
+
+	testAutoTLSWaitPending(t, name, atl, 1)
+	connAbort(conn)
+	testAutoTLSWaitPending(t, name, atl, 0)
+
+	testAutoTLSCheck(t, name, tr, l.Addr())
+}
+
+// testAutoTLSDetectTimeout tests that connection is dropped, if client
+// doesn't send any data for too long, and that the detection timeout
+// doesn't affect connections that already passed the detection.
+func testAutoTLSDetectTimeout(t *testing.T, tr *Transport, l net.Listener) {
+	const name = "testAutoTLSDetectTimeout"
+	const timeout = 250 * time.Millisecond
+
+	atl, p, e := newAutoTLSListener(l)
+	atl.timeout = timeout
+	defer p.Close()
+	defer e.Close()
+
+	// Connect two clients. Only one of them sends some data.
+	var clients [2]net.Conn
+	for i := range clients {
+		conn, err := net.Dial("tcp", l.Addr().String())
+		if err != nil {
+			t.Errorf("%s: %s", name, err)
+			return
+		}
+		defer conn.Close()
+
+		conn.SetDeadline(time.Now().Add(5 * time.Second))
+		clients[i] = conn
+	}
+
+	idle, active := clients[0], clients[1]
+	active.Write([]byte("1"))
+
+	conn, err := p.Accept()
+	if err != nil {
+		t.Errorf("%s: %s", name, err)
+		return
+	}
+	defer conn.Close()
+
+	// Idle connection must be dropped by the server
+	_, err = idle.Read(make([]byte, 1))
+	var neterr net.Error
+	switch {
+	case err == nil:
+		t.Errorf("%s: unexpected data received", name)
+	case errors.As(err, &neterr) && neterr.Timeout():
+		t.Errorf("%s: idle connection was not dropped", name)
+	}
+
+	testAutoTLSWaitPending(t, name, atl, 0)
+
+	// Active connection must be still usable, even if client
+	// makes a long pause.
+	time.AfterFunc(2*timeout, func() { active.Write([]byte("2")) })
+
+	buf := make([]byte, 2)
+	_, err = io.ReadFull(conn, buf)
+	if err != nil {
+		t.Errorf("%s: active connection: %s", name, err)
+	} else if string(buf) != "12" {
+		t.Errorf("%s: data mismatch: expected %q, present %q",
+			name, "12", buf)
+	}
+}
+
+// testAutoTLSParentError tests that errors from the parent listener
+// are reported to callers of both child listeners.
+func testAutoTLSParentError(t *testing.T, tr *Transport, l net.Listener) {
+	const name = "testAutoTLSParentError"
+
+	expected := errors.New("parent error")
+	p, e := NewAutoTLSListener(ErrListener{Err: expected})
+
+	errchan := make(chan error, 2)
+	for _, child := range []net.Listener{p, e} {
+		child := child
+		go func() {
+			_, err := child.Accept()
+			errchan <- err
+		}()
+	}
+
+	for i := 0; i < cap(errchan); i++ {
+		select {
+		case err := <-errchan:
+			if err != expected {
+				t.Errorf("%s: error expected %v, present %v",
+					name, expected, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s: Accept() doesn't return", name)
+			return
+		}
+	}
+}
+
 // TestAutoTLS performs a series of tests of the AutoTLS listener
 func TestAutoTLS(t *testing.T) {
 	var dialer net.Dialer
@@ -437,6 +660,26 @@ func TestAutoTLS(t *testing.T) {
 		{
 			prep: prepTCP,
 			test: testAutoTLSAbortingClient,
+		},
+
+		{
+			prep: prepTCP,
+			test: testAutoTLSIdleClient,
+		},
+
+		{
+			prep: prepTCP,
+			test: testAutoTLSResetClient,
+		},
+
+		{
+			prep: prepTCP,
+			test: testAutoTLSDetectTimeout,
+		},
+
+		{
+			prep: prepTCP,
+			test: testAutoTLSParentError,
 		},
 	}
 
