@@ -287,17 +287,12 @@ func (scancaps *ScannerCapabilities) FillRequest(
 				req.BinaryRendering = BinaryRenderingThreshold
 			case binrend.Contains(BinaryRenderingHalftone):
 				req.BinaryRendering = BinaryRenderingHalftone
-			default:
-				err := fmt.Errorf(
-					"ScannerCapabilities.%s: empty binary rendering",
-					req.Input)
-				return nil, err
 			}
+		}
 
-			profiles = profilesByBinaryRendering(profiles,
-				req.BinaryRendering)
-			assert.Must(len(profiles) > 0)
-		} else {
+		// BinaryRendering remains unset if the scanner supports the
+		// binary mode, but doesn't list its renderings.
+		if req.BinaryRendering != BinaryRenderingUnset {
 			profiles = profilesByBinaryRendering(profiles,
 				req.BinaryRendering)
 			if len(profiles) == 0 {

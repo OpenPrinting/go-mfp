@@ -146,6 +146,7 @@ var testScannerCapabilities = &ScannerCapabilities{
 //   - testScannerCapabilitiesNoInput      - no inputs at all
 //   - testScannerCapabilitiesNoColor      - no ColorModeColor support
 //   - testScannerCapabilitiesNoHalftone   - no BinaryRenderingHalftone
+//   - testScannerCapabilitiesNoRenderings - no BinaryRenderings at all
 var testScannerCapabilitiesNoPlaten *ScannerCapabilities
 var testScannerCapabilitiesNoADF *ScannerCapabilities
 var testScannerCapabilitiesNoADFSimplex *ScannerCapabilities
@@ -153,6 +154,7 @@ var testScannerCapabilitiesNoADFDuplex *ScannerCapabilities
 var testScannerCapabilitiesNoInput *ScannerCapabilities
 var testScannerCapabilitiesNoColor *ScannerCapabilities
 var testScannerCapabilitiesNoHalftone *ScannerCapabilities
+var testScannerCapabilitiesNoRenderings *ScannerCapabilities
 
 func init() {
 	testScannerCapabilitiesNoPlaten = testScannerCapabilities.Clone()
@@ -201,6 +203,19 @@ func init() {
 		}
 	}
 
+	testScannerCapabilitiesNoRenderings = testScannerCapabilities.Clone()
+	for _, inpcaps := range []**InputCapabilities{
+		&testScannerCapabilitiesNoRenderings.Platen,
+		&testScannerCapabilitiesNoRenderings.ADFSimplex,
+		&testScannerCapabilitiesNoRenderings.ADFDuplex,
+	} {
+		*inpcaps = (*inpcaps).Clone()
+		(*inpcaps).Profiles = generic.CopySlice((*inpcaps).Profiles)
+		for i := range (*inpcaps).Profiles {
+			prof := &(*inpcaps).Profiles[i]
+			prof.BinaryRenderings = 0
+		}
+	}
 }
 
 // TestScannerRequestValidate tests ScannerRequest.Validate function.
@@ -431,6 +446,28 @@ func TestScannerRequestValidate(t *testing.T) {
 			req: &ScannerRequest{
 				ColorMode:       ColorModeBinary,
 				BinaryRendering: BinaryRenderingUnset,
+			},
+		},
+
+		{
+			comment:  "BinaryRenderingUnset, no renderings listed",
+			scancaps: testScannerCapabilitiesNoRenderings,
+			req: &ScannerRequest{
+				ColorMode:       ColorModeBinary,
+				BinaryRendering: BinaryRenderingUnset,
+			},
+		},
+
+		{
+			comment:  "BinaryRenderingHalftone, no renderings listed",
+			scancaps: testScannerCapabilitiesNoRenderings,
+			req: &ScannerRequest{
+				ColorMode:       ColorModeBinary,
+				BinaryRendering: BinaryRenderingHalftone,
+			},
+			err: ErrParam{
+				ErrUnsupportedParam, "BinaryRendering",
+				BinaryRenderingHalftone,
 			},
 		},
 
