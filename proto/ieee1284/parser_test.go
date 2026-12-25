@@ -11,6 +11,8 @@ package ieee1284
 import (
 	"bytes"
 	"testing"
+
+	"github.com/OpenPrinting/go-mfp/imgconv"
 )
 
 // TestParserPJLPostScript tests PJL-wrapped PostScript parsing.
@@ -41,8 +43,8 @@ func TestParserPJLPostScript(t *testing.T) {
 	if len(results) != 1 {
 		t.Fatalf("expected 1 document, got %d", len(results))
 	}
-	if docFormat(results[0]) != DocFormatPostScript {
-		t.Errorf("format = %v, want PostScript", docFormat(results[0]))
+	if results[0].params.Format != imgconv.MIMETypePostScript {
+		t.Errorf("format = %v, want PostScript", results[0].params.Format)
 	}
 	if !bytes.Equal(results[0].data, []byte(psContent)) {
 		t.Errorf("document data mismatch:\ngot:  %q\nwant: %q",
@@ -79,8 +81,8 @@ func TestParserPJLPDF(t *testing.T) {
 	if len(results) != 1 {
 		t.Fatalf("expected 1 document, got %d", len(results))
 	}
-	if docFormat(results[0]) != DocFormatPDF {
-		t.Errorf("format = %v, want PDF", docFormat(results[0]))
+	if results[0].params.Format != imgconv.MIMETypePDF {
+		t.Errorf("format = %v, want PDF", results[0].params.Format)
 	}
 	if !bytes.Equal(results[0].data, []byte(pdfContent)) {
 		t.Errorf("document data mismatch:\ngot:  %q\nwant: %q",
@@ -111,8 +113,8 @@ func TestParserRawPostScript(t *testing.T) {
 	if len(results) != 1 {
 		t.Fatalf("expected 1 document, got %d", len(results))
 	}
-	if docFormat(results[0]) != DocFormatPostScript {
-		t.Errorf("format = %v, want PostScript", docFormat(results[0]))
+	if results[0].params.Format != imgconv.MIMETypePostScript {
+		t.Errorf("format = %v, want PostScript", results[0].params.Format)
 	}
 	if !bytes.Equal(results[0].data, []byte(psContent)) {
 		t.Errorf("document data mismatch:\ngot:  %q\nwant: %q",
@@ -126,10 +128,10 @@ func TestParserRawRaster(t *testing.T) {
 	tests := []struct {
 		name   string
 		header string
-		format DocFormat
+		format string
 	}{
-		{"PWG Raster", "RaS2PwgRaster\x00", DocFormatPWGRaster},
-		{"URF", "UNIRAST\x00", DocFormatURF},
+		{"PWG Raster", "RaS2PwgRaster\x00", imgconv.MIMETypePWGRaster},
+		{"URF", "UNIRAST\x00", imgconv.MIMETypeURF},
 	}
 
 	for _, tt := range tests {
@@ -151,9 +153,9 @@ func TestParserRawRaster(t *testing.T) {
 				t.Fatalf("expected 1 document, got %d",
 					len(results))
 			}
-			if docFormat(results[0]) != tt.format {
+			if results[0].params.Format != tt.format {
 				t.Errorf("format = %v, want %v",
-					docFormat(results[0]), tt.format)
+					results[0].params.Format, tt.format)
 			}
 			if !bytes.Equal(results[0].data, doc.Bytes()) {
 				t.Errorf("document data mismatch: "+
@@ -205,18 +207,18 @@ func TestParserMultipleJobs(t *testing.T) {
 		t.Fatalf("expected 2 documents, got %d", len(results))
 	}
 
-	if docFormat(results[0]) != DocFormatPostScript {
+	if results[0].params.Format != imgconv.MIMETypePostScript {
 		t.Errorf("job 1: format = %v, want PostScript",
-			docFormat(results[0]))
+			results[0].params.Format)
 	}
 	if !bytes.Equal(results[0].data, []byte(psContent)) {
 		t.Errorf("job 1: data mismatch:\ngot:  %q\nwant: %q",
 			results[0].data, psContent)
 	}
 
-	if docFormat(results[1]) != DocFormatPDF {
+	if results[1].params.Format != imgconv.MIMETypePDF {
 		t.Errorf("job 2: format = %v, want PDF",
-			docFormat(results[1]))
+			results[1].params.Format)
 	}
 	if !bytes.Equal(results[1].data, []byte(pdfContent)) {
 		t.Errorf("job 2: data mismatch:\ngot:  %q\nwant: %q",
@@ -283,8 +285,8 @@ func TestParserChunkedUEL(t *testing.T) {
 	if len(results) != 1 {
 		t.Fatalf("expected 1 document, got %d", len(results))
 	}
-	if docFormat(results[0]) != DocFormatPostScript {
-		t.Errorf("format = %v, want PostScript", docFormat(results[0]))
+	if results[0].params.Format != imgconv.MIMETypePostScript {
+		t.Errorf("format = %v, want PostScript", results[0].params.Format)
 	}
 	if !bytes.Equal(results[0].data, []byte(psContent)) {
 		t.Errorf("document data mismatch:\ngot:  %q\nwant: %q",
@@ -293,7 +295,7 @@ func TestParserChunkedUEL(t *testing.T) {
 }
 
 // TestParserPlainText tests that plain ASCII text is detected
-// as DocFormatPlainText and emitted via Flush().
+// as plain text and emitted via Flush().
 func TestParserPlainText(t *testing.T) {
 	ctx := newTestContext()
 	var results []docResult
@@ -306,9 +308,9 @@ func TestParserPlainText(t *testing.T) {
 	if len(results) != 1 {
 		t.Fatalf("expected 1 document, got %d", len(results))
 	}
-	if docFormat(results[0]) != DocFormatPlainText {
+	if results[0].params.Format != imgconv.MIMETypeText {
 		t.Errorf("format = %v, want Plain Text",
-			docFormat(results[0]))
+			results[0].params.Format)
 	}
 	if !bytes.Equal(results[0].data, []byte(plainText)) {
 		t.Errorf("data = %q, want %q",
@@ -330,9 +332,9 @@ func TestParserPlainTextCtrlD(t *testing.T) {
 	if len(results) != 1 {
 		t.Fatalf("expected 1 document, got %d", len(results))
 	}
-	if docFormat(results[0]) != DocFormatPlainText {
+	if results[0].params.Format != imgconv.MIMETypeText {
 		t.Errorf("format = %v, want Plain Text",
-			docFormat(results[0]))
+			results[0].params.Format)
 	}
 	if !bytes.Equal(results[0].data, []byte(plainText)) {
 		t.Errorf("data = %q, want %q",
@@ -361,9 +363,9 @@ func TestParserEnterLanguageExtraSpaces(t *testing.T) {
 	if len(results) != 1 {
 		t.Fatalf("expected 1 document, got %d", len(results))
 	}
-	if docFormat(results[0]) != DocFormatPostScript {
+	if results[0].params.Format != imgconv.MIMETypePostScript {
 		t.Errorf("format = %v, want PostScript",
-			docFormat(results[0]))
+			results[0].params.Format)
 	}
 }
 
@@ -416,8 +418,8 @@ func TestParserChunkedPJLLine(t *testing.T) {
 	if len(results) != 1 {
 		t.Fatalf("expected 1 document, got %d", len(results))
 	}
-	if docFormat(results[0]) != DocFormatPostScript {
-		t.Errorf("format = %v, want PostScript", docFormat(results[0]))
+	if results[0].params.Format != imgconv.MIMETypePostScript {
+		t.Errorf("format = %v, want PostScript", results[0].params.Format)
 	}
 	if !bytes.Equal(results[0].data, []byte(psContent)) {
 		t.Errorf("document data mismatch:\ngot:  %q\nwant: %q",

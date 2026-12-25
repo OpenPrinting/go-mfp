@@ -52,6 +52,32 @@ func TestMIMETypeDetect(t *testing.T) {
 		},
 
 		{
+			data:   []byte(") HP-PCL XL;2;0\n"),
+			format: MIMETypePCLXL,
+		},
+
+		{
+			data:   []byte("%!PS-Adobe-3.0\n"),
+			format: MIMETypePostScript,
+		},
+
+		{
+			data:   []byte("RaS2PwgRaster\x00\x00\x00"),
+			format: MIMETypePWGRaster,
+		},
+
+		{
+			// CUPS Raster, not PWG
+			data:   []byte("RaS2\x00\x00\x00\x00"),
+			format: "",
+		},
+
+		{
+			data:   []byte("UNIRAST\x00\x00\x00\x00\x01"),
+			format: MIMETypeURF,
+		},
+
+		{
 			data:   []byte{},
 			format: "",
 		},

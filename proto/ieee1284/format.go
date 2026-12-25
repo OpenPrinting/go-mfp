@@ -9,120 +9,57 @@
 package ieee1284
 
 import (
-	"bytes"
 	"strings"
+
+	"github.com/OpenPrinting/go-mfp/imgconv"
 )
 
-// DocFormat represents a detected document format.
-type DocFormat int
-
-// DocFormat possible values.
-const (
-	DocFormatUnknown    DocFormat = iota // Unknown format
-	DocFormatPostScript                  // PostScript
-	DocFormatPDF                         // PDF
-	DocFormatPCL                         // PCL 5
-	DocFormatPCLXL                       // PCL-XL / PCL 6
-	DocFormatPlainText                   // Plain text
-	DocFormatPWGRaster                   // PWG Raster
-	DocFormatURF                         // Apple Raster (URF)
-)
-
-// MIME returns the MIME type string for the document format.
-func (f DocFormat) MIME() string {
-	switch f {
-	case DocFormatPostScript:
-		return "application/postscript"
-	case DocFormatPDF:
-		return "application/pdf"
-	case DocFormatPCL:
-		return "application/vnd.hp-pcl"
-	case DocFormatPCLXL:
-		return "application/vnd.hp-pclxl"
-	case DocFormatPlainText:
-		return "text/plain"
-	case DocFormatPWGRaster:
-		return "image/pwg-raster"
-	case DocFormatURF:
-		return "image/urf"
-	default:
-		return "application/octet-stream"
-	}
-}
-
-// String returns a human-readable name for the format.
-func (f DocFormat) String() string {
-	switch f {
-	case DocFormatPostScript:
-		return "PostScript"
-	case DocFormatPDF:
-		return "PDF"
-	case DocFormatPCL:
-		return "PCL"
-	case DocFormatPCLXL:
-		return "PCL-XL"
-	case DocFormatPlainText:
-		return "Plain Text"
-	case DocFormatPWGRaster:
-		return "PWG Raster"
-	case DocFormatURF:
-		return "URF"
-	default:
-		return "Unknown"
-	}
-}
-
-// magicEntry maps a byte prefix to a document format.
-type magicEntry struct {
-	prefix []byte
-	format DocFormat
-}
-
-// magicTable lists document format signatures, checked in order.
-// More specific prefixes come before less specific ones.
-var magicTable = []magicEntry{
-	{[]byte("%!PS"), DocFormatPostScript},
-	{[]byte("%PDF-"), DocFormatPDF},
-	{[]byte(") HP-PCL XL"), DocFormatPCLXL},
-	{[]byte("RaS2PwgRaster\x00"), DocFormatPWGRaster},
-	{[]byte("UNIRAST\x00"), DocFormatURF},
-}
-
-// detectFormatByMagic detects a document format by magic byte prefix.
-// If the data doesn't match any known signature, it checks for a bare
-// ESC byte which indicates PCL 5.
-func detectFormatByMagic(data []byte) DocFormat {
-	for _, m := range magicTable {
-		if bytes.HasPrefix(data, m.prefix) {
-			return m.format
-		}
+// detectFormatByMagic detects format of the document, sent without
+// the PJL header, by its few starting bytes and returns its MIME type.
+//
+// Only formats that printers accept as a raw stream are recognized.
+// Other formats known to [imgconv.MIMETypeDetect] are ignored: their
+// signatures may be too weak for that purpose (for example, any text
+// that starts with "BM" looks like the BMP image).
+//
+// If format cannot be guessed, "" is returned.
+func detectFormatByMagic(data []byte) string {
+	switch mime := imgconv.MIMETypeDetect(data); mime {
+	case imgconv.MIMETypePostScript,
+		imgconv.MIMETypePDF,
+		imgconv.MIMETypePCLXL,
+		imgconv.MIMETypePWGRaster,
+		imgconv.MIMETypeURF:
+		return mime
 	}
 
 	// PCL 5: starts with ESC followed by a PCL command character.
 	// PCL commands use characters in the range 0x21-0x7e after ESC,
 	// but not '%' (which would be UEL).
 	if len(data) >= 2 && data[0] == 0x1b && data[1] != '%' {
-		return DocFormatPCL
+		return imgconv.MIMETypePCL
 	}
 
-	return DocFormatUnknown
+	return ""
 }
 
-// detectFormatByLanguage maps a PJL ENTER LANGUAGE value to a
-// document format. The comparison is case-insensitive.
-func detectFormatByLanguage(lang string) DocFormat {
+// detectFormatByLanguage maps a PJL ENTER LANGUAGE value to the
+// MIME type. The comparison is case-insensitive.
+//
+// If language is not known, "" is returned.
+func detectFormatByLanguage(lang string) string {
 	switch strings.ToUpper(lang) {
 	case "POSTSCRIPT":
-		return DocFormatPostScript
+		return imgconv.MIMETypePostScript
 	case "PDF":
-		return DocFormatPDF
+		return imgconv.MIMETypePDF
 	case "PCL":
-		return DocFormatPCL
+		return imgconv.MIMETypePCL
 	case "PCLXL":
-		return DocFormatPCLXL
-	default:
-		return DocFormatUnknown
+		return imgconv.MIMETypePCLXL
 	}
+
+	return ""
 }
 
 // isPrintableText reports whether b is a byte commonly found in

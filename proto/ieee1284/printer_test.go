@@ -82,29 +82,6 @@ func docBytes(r docResult) []byte {
 	return r.data
 }
 
-// docFormat extracts the DocFormat from a docResult by reverse-mapping
-// the MIME type.
-func docFormat(r docResult) DocFormat {
-	switch r.params.Format {
-	case "application/postscript":
-		return DocFormatPostScript
-	case "application/pdf":
-		return DocFormatPDF
-	case "application/vnd.hp-pcl":
-		return DocFormatPCL
-	case "application/vnd.hp-pclxl":
-		return DocFormatPCLXL
-	case "text/plain":
-		return DocFormatPlainText
-	case "image/pwg-raster":
-		return DocFormatPWGRaster
-	case "image/urf":
-		return DocFormatURF
-	default:
-		return DocFormatUnknown
-	}
-}
-
 // mustContain checks that got contains want as a substring.
 func mustContain(t *testing.T, got, want []byte) {
 	t.Helper()
