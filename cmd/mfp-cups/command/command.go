@@ -52,6 +52,8 @@ var Command = argv.Command{
 		cmdGetPPD,
 		cmdListPrinters,
 		cmdListPPDs,
+		cmdRestorePrinter,
+		cmdSavePrinter,
 		argv.HelpCommand,
 	},
 	Handler: cmdCupsHandler,

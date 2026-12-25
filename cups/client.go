@@ -46,28 +46,74 @@ func (c *Client) SetDecoderOptions(opt *ipp.DecoderOptions) {
 // PrinterURI returns printer URI for the specified printer name
 // (the queue name, in CUPS terms).
 func (c *Client) PrinterURI(name string) string {
-	return "ipp://localhost/printers/" + name
+	return "ipp://localhost/printers/" + url.PathEscape(name)
+}
+
+// UniquePrinterName returns name if available, otherwise the first
+// available name obtained by calling [NextPrinterName] repeatedly.
+func (c *Client) UniquePrinterName(ctx context.Context, name string) (string, error) {
+	for {
+		rq := &ipp.GetPrinterAttributesRequest{
+			RequestHeader:       ipp.DefaultRequestHeader,
+			PrinterURI:          c.PrinterURI(name),
+			RequestedAttributes: []string{"printer-name"},
+		}
+		rsp := &cupsPrinterConfigurationResponse{}
+		if err := c.IPPClient.Do(ctx, rq, rsp); err != nil {
+			return "", err
+		}
+		switch rsp.Status {
+		case goipp.StatusErrorNotFound:
+			return name, nil
+		case goipp.StatusOk:
+			name = NextPrinterName(name)
+		default:
+			return "", fmt.Errorf("IPP: %s", rsp.Status)
+		}
+	}
 }
 
 // CUPSAddModifyPrinter adds or modifies the specified print queue.
-// An empty ppd means no PPD file is supplied.
+// The associated PPD file, if any, is supplied in attrs.PPD.
+// If PortMonitor is set, it is applied in a separate request. If that
+// request fails, the other changes have already been applied.
 func (c *Client) CUPSAddModifyPrinter(
 	ctx context.Context,
 	printerURI string,
 	attrs *ipp.CUPSPrinterConfiguration,
-	ppd []byte,
 ) error {
-	if printerURI == "" {
-		return fmt.Errorf("printer-uri is required")
+	if attrs == nil || attrs.PortMonitor == nil {
+		return c.cupsAddModifyPrinter(ctx, printerURI, attrs)
 	}
 
+	// CUPS validates port-monitor against the queue's installed PPD
+	// before processing the PPD supplied in the request.
+	config := *attrs
+	config.PortMonitor = nil
+	if err := c.cupsAddModifyPrinter(ctx, printerURI, &config); err != nil {
+		return err
+	}
+
+	monitor := &ipp.CUPSPrinterConfiguration{PortMonitor: attrs.PortMonitor}
+	if err := c.cupsAddModifyPrinter(ctx, printerURI, monitor); err != nil {
+		return fmt.Errorf("setting port-monitor: %w", err)
+	}
+	return nil
+}
+
+// cupsAddModifyPrinter sends a single CUPS-Add-Modify-Printer request.
+func (c *Client) cupsAddModifyPrinter(
+	ctx context.Context,
+	printerURI string,
+	attrs *ipp.CUPSPrinterConfiguration,
+) error {
 	rq := &ipp.CUPSAddModifyPrinterRequest{
 		RequestHeader: ipp.DefaultRequestHeader,
 		PrinterURI:    printerURI,
 		Printer:       attrs,
 	}
-	if len(ppd) != 0 {
-		rq.Body = bytes.NewReader(ppd)
+	if attrs != nil && len(attrs.PPD) != 0 {
+		rq.Body = bytes.NewReader(attrs.PPD)
 	}
 
 	rsp := &ipp.CUPSAddModifyPrinterResponse{}
@@ -158,6 +204,13 @@ func (c *Client) CUPSGetPrinters(ctx context.Context,
 	err := c.IPPClient.Do(ctx, rq, rsp)
 	if err != nil {
 		return nil, err
+	}
+	// CUPS returns not-found when there are no destinations.
+	if rsp.Status == goipp.StatusErrorNotFound {
+		return nil, nil
+	}
+	if rsp.Status != goipp.StatusOk {
+		return nil, fmt.Errorf("IPP: %s", rsp.Status)
 	}
 
 	return rsp.Printer, nil
@@ -330,14 +383,10 @@ func (c *Client) DisablePrinter(ctx context.Context, printerURI string) error {
 }
 
 // GetCUPSPrinterConfiguration returns the administrative configuration
-// and PPD file for the specified printer. If no PPD exists, ppd is nil.
+// for the specified printer, including its PPD file in configuration.PPD.
+// If no PPD exists, configuration.PPD is nil.
 func (c *Client) GetCUPSPrinterConfiguration(ctx context.Context,
-	printerURI string) (configuration *ipp.CUPSPrinterConfiguration,
-	ppd []byte, err error) {
-
-	if printerURI == "" {
-		return nil, nil, fmt.Errorf("printer-uri is required")
-	}
+	printerURI string) (*ipp.CUPSPrinterConfiguration, error) {
 
 	rq := &ipp.GetPrinterAttributesRequest{
 		RequestHeader:       ipp.DefaultRequestHeader,
@@ -345,12 +394,12 @@ func (c *Client) GetCUPSPrinterConfiguration(ctx context.Context,
 		RequestedAttributes: []string{ipp.GetPrinterAttributesAll},
 	}
 	rsp := &cupsPrinterConfigurationResponse{}
-	err = c.IPPClient.Do(ctx, rq, rsp)
+	err := c.IPPClient.Do(ctx, rq, rsp)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if rsp.Status != goipp.StatusOk {
-		return nil, nil, fmt.Errorf("IPP: %s", rsp.Status)
+		return nil, fmt.Errorf("IPP: %s", rsp.Status)
 	}
 
 	client := c.IPPClient
@@ -362,35 +411,35 @@ func (c *Client) GetCUPSPrinterConfiguration(ctx context.Context,
 		ppdResponse := &ipp.CUPSGetPPDResponse{}
 		err = client.DoWithBody(ctx, ppdRequest, ppdResponse)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 
 		if ppdResponse.Status == goipp.StatusOk {
-			ppd, err = io.ReadAll(ppdResponse.Body)
+			rsp.Printer.PPD, err = io.ReadAll(ppdResponse.Body)
 			ppdResponse.Body.Close()
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
-			return rsp.Printer, ppd, nil
+			return rsp.Printer, nil
 		}
 		ppdResponse.Body.Close()
 
 		switch ppdResponse.Status {
 		case goipp.StatusErrorNotFound:
-			return rsp.Printer, nil, nil
+			return rsp.Printer, nil
 		case goipp.StatusCupsSeeOther:
 			printerURI = optional.Get(ppdResponse.PrinterURI)
 			u, parseErr := url.ParseRequestURI(printerURI)
 			if parseErr != nil {
-				return nil, nil, fmt.Errorf("invalid PPD printer-uri %q: %w", printerURI, parseErr)
+				return nil, fmt.Errorf("invalid PPD printer-uri %q: %w", printerURI, parseErr)
 			}
 			client = &ipp.Client{URL: u, HTTPClient: c.IPPClient.HTTPClient}
 		default:
-			return nil, nil, fmt.Errorf("IPP: %s", ppdResponse.Status)
+			return nil, fmt.Errorf("IPP: %s", ppdResponse.Status)
 		}
 	}
 
-	return nil, nil, fmt.Errorf("too many PPD redirects")
+	return nil, fmt.Errorf("too many PPD redirects")
 }
 
 // cupsPrinterConfigurationResponse decodes printer configuration from

@@ -9,8 +9,18 @@
 package ipp
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"reflect"
+	"slices"
+	"sort"
+	"strings"
+
 	"github.com/OpenPrinting/go-mfp/util/optional"
 	"github.com/OpenPrinting/goipp"
+	"gopkg.in/ini.v1"
 )
 
 type (
@@ -233,6 +243,7 @@ type (
 		PrinterIsTemporary          optional.Val[bool]                 `ipp:"printer-is-temporary"`
 		PrinterLocation             optional.Val[string]               `ipp:"printer-location"`
 		PrinterMoreInfo             optional.Val[string]               `ipp:"printer-more-info"`
+		PrinterName                 optional.Val[string]               `ipp:"printer-name"`
 		PrinterOpPolicy             optional.Val[string]               `ipp:"printer-op-policy"`
 		PrinterOrganization         []string                           `ipp:"printer-organization"`
 		PrinterOrganizationalUnit   []string                           `ipp:"printer-organizational-unit"`
@@ -241,8 +252,205 @@ type (
 		PrinterStateReasons         []KwPrinterStateReasons            `ipp:"printer-state-reasons"`
 		RequestingUserNameAllowed   []string                           `ipp:"requesting-user-name-allowed"`
 		RequestingUserNameDenied    []string                           `ipp:"requesting-user-name-denied"`
+
+		// PPD contains the PPD file associated with this configuration.
+		PPD []byte
 	}
 )
+
+// ----- CUPS printer configuration files -----
+
+// ReadCUPSPrinterConfigurations reads printer configurations from an INI file.
+// Sections named printer.<queue> contain IPP attributes. Matching ppd.<queue>
+// sections contain PPD data, with each line prefixed by "|" and a final "|"
+// line. This framing preserves whitespace, line endings and INI metacharacters.
+// Attribute values use JSON syntax. Scalar strings may also be unquoted.
+func ReadCUPSPrinterConfigurations(src io.Reader) ([]*CUPSPrinterConfiguration, error) {
+	data, err := io.ReadAll(src)
+	if err != nil {
+		return nil, err
+	}
+
+	// Raw section names must be known before the INI parser reads their bodies.
+	var rawSections []string
+	for _, line := range bytes.Split(data, []byte{'\n'}) {
+		line = bytes.TrimSpace(line)
+		if bytes.HasPrefix(line, []byte("[ppd.")) {
+			if end := bytes.LastIndexByte(line, ']'); end >= 0 {
+				rawSections = append(rawSections, string(line[1:end]))
+			}
+		}
+	}
+
+	file, err := ini.LoadSources(ini.LoadOptions{
+		UnparseableSections:     rawSections,
+		AllowNonUniqueSections:  true,
+		IgnoreInlineComment:     true,
+		IgnoreContinuation:      true,
+		PreserveSurroundedQuote: true,
+	}, data)
+	if err != nil {
+		return nil, err
+	}
+
+	fields := cupsConfigurationFields()
+	seen := make(map[string]bool)
+	ppds := make(map[string][]byte)
+	var configurations []*CUPSPrinterConfiguration
+	for _, section := range file.Sections() {
+		name := section.Name()
+		if seen[name] {
+			return nil, fmt.Errorf("duplicate section %q", name)
+		}
+		seen[name] = true
+		switch {
+		case name == ini.DefaultSection && len(section.Keys()) == 0:
+			continue
+		case strings.HasPrefix(name, "printer."):
+			configuration, err := cupsReadConfiguration(section, fields)
+			if err != nil {
+				return nil, err
+			}
+			configurations = append(configurations, configuration)
+		case strings.HasPrefix(name, "ppd."):
+			ppd, err := cupsReadPPD(section.Body())
+			if err != nil {
+				return nil, fmt.Errorf("section %q: %w", name, err)
+			}
+			ppds[strings.TrimPrefix(name, "ppd.")] = ppd
+		default:
+			return nil, fmt.Errorf("unexpected section %q", name)
+		}
+	}
+
+	for _, configuration := range configurations {
+		name := optional.Get(configuration.PrinterName)
+		configuration.PPD = ppds[name]
+		delete(ppds, name)
+	}
+	for name := range ppds {
+		return nil, fmt.Errorf("PPD has no printer configuration: %q", name)
+	}
+	return configurations, nil
+}
+
+// WriteCUPSPrinterConfigurations writes printer configurations and their PPD
+// files in the format accepted by [ReadCUPSPrinterConfigurations]. PrinterName
+// identifies each queue and must be present and unique. Nil attributes are
+// omitted. Explicit zero values and empty lists are preserved.
+func WriteCUPSPrinterConfigurations(dst io.Writer, configurations []*CUPSPrinterConfiguration) error {
+	file := ini.Empty(ini.LoadOptions{IgnoreInlineComment: true})
+	fields := cupsConfigurationFields()
+	names := make([]string, 0, len(fields))
+	for name := range fields {
+		if name != "printer-name" {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+
+	seen := make(map[string]bool)
+	for _, configuration := range configurations {
+		if configuration == nil {
+			return fmt.Errorf("nil printer configuration")
+		}
+		name := optional.Get(configuration.PrinterName)
+		if name == "" || strings.ContainsAny(name, "\r\n") {
+			return fmt.Errorf("invalid printer-name %q", name)
+		}
+		if seen[name] {
+			return fmt.Errorf("duplicate printer-name %q", name)
+		}
+		seen[name] = true
+		section, err := file.NewSection("printer." + name)
+		if err != nil {
+			return err
+		}
+		value := reflect.ValueOf(configuration).Elem()
+		for _, key := range names {
+			field := value.FieldByIndex(fields[key].Index)
+			if field.IsZero() {
+				continue
+			}
+			encoded, err := json.Marshal(field.Interface())
+			if err != nil {
+				return fmt.Errorf("printer %q, attribute %q: %w", name, key, err)
+			}
+			if _, err = section.NewKey(key, string(encoded)); err != nil {
+				return err
+			}
+		}
+		if configuration.PPD != nil {
+			body := "|" + strings.ReplaceAll(string(configuration.PPD), "\n", "\n|") + "\n|\n"
+			if _, err = file.NewRawSection("ppd."+name, body); err != nil {
+				return err
+			}
+		}
+	}
+	_, err := file.WriteTo(dst)
+	return err
+}
+
+// cupsConfigurationFields maps IPP names to the existing Go field definitions.
+func cupsConfigurationFields() map[string]reflect.StructField {
+	fields := make(map[string]reflect.StructField)
+	for _, field := range reflect.VisibleFields(reflect.TypeOf(CUPSPrinterConfiguration{})) {
+		name, _, _ := strings.Cut(field.Tag.Get("ipp"), ",")
+		if name != "" {
+			fields[name] = field
+		}
+	}
+	return fields
+}
+
+// cupsReadConfiguration reads printer settings from a printer.<queue> section.
+// The section suffix supplies PrinterName. The fields map associates INI keys
+// with Go fields whose values are decoded using JSON syntax. Scalar strings
+// may also be unquoted. Unknown keys, invalid values and a conflicting
+// printer-name return an error.
+func cupsReadConfiguration(section *ini.Section, fields map[string]reflect.StructField) (*CUPSPrinterConfiguration, error) {
+	name := strings.TrimPrefix(section.Name(), "printer.")
+	if name == "" || strings.ContainsAny(name, "\r\n") {
+		return nil, fmt.Errorf("invalid printer-name %q", name)
+	}
+	configuration := &CUPSPrinterConfiguration{PrinterName: optional.New(name)}
+	value := reflect.ValueOf(configuration).Elem()
+	for _, key := range section.Keys() {
+		field, found := fields[key.Name()]
+		if !found {
+			return nil, fmt.Errorf("printer %q: unknown attribute %q", name, key.Name())
+		}
+		encoded := []byte(key.Value())
+		if field.Type.Kind() == reflect.Pointer && field.Type.Elem().Kind() == reflect.String && !bytes.HasPrefix(encoded, []byte{'"'}) {
+			encoded, _ = json.Marshal(key.Value())
+		}
+		if err := json.Unmarshal(encoded, value.FieldByIndex(field.Index).Addr().Interface()); err != nil {
+			return nil, fmt.Errorf("printer %q, attribute %q: %w", name, key.Name(), err)
+		}
+	}
+	if optional.Get(configuration.PrinterName) != name {
+		return nil, fmt.Errorf("printer-name does not match section %q", section.Name())
+	}
+	return configuration, nil
+}
+
+// cupsReadPPD restores PPD bytes from a raw ppd.<queue> section body.
+// It removes the final marker line and the leading "|" from each content line,
+// preserving the original whitespace and line endings. A missing marker or
+// line prefix returns an error.
+func cupsReadPPD(body string) ([]byte, error) {
+	if !strings.HasSuffix(body, "\n|") {
+		return nil, fmt.Errorf("missing PPD end marker")
+	}
+	lines := strings.Split(strings.TrimSuffix(body, "\n|"), "\n")
+	for i, line := range lines {
+		if !strings.HasPrefix(line, "|") {
+			return nil, fmt.Errorf("PPD line %d has no '|' prefix", i+1)
+		}
+		lines[i] = line[1:]
+	}
+	return []byte(strings.Join(lines, "\n")), nil
+}
 
 // ----- CUPS-Get-Default methods -----
 
@@ -802,6 +1010,11 @@ func (rq *CUPSAddModifyPrinterRequest) Encode() *goipp.Message {
 
 	if rq.Printer != nil {
 		printerAttrs := enc.Encode(rq.Printer)
+		// Omit unset fields on partial updates. The generic encoder
+		// emits out-of-band values such as delete-attribute for nil ACLs.
+		printerAttrs = slices.DeleteFunc(printerAttrs, func(attr goipp.Attribute) bool {
+			return attr.Values[0].T.Type() == goipp.TypeVoid
+		})
 		if len(printerAttrs) != 0 {
 			groups.Add(goipp.Group{
 				Tag:   goipp.TagPrinterGroup,

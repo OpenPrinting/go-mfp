@@ -10,6 +10,7 @@ package command
 
 import (
 	"context"
+	"errors"
 	"math"
 	"strconv"
 	"strings"
@@ -67,6 +68,22 @@ func optAttrsComplete(arg string) (compl []argv.Completion) {
 	}
 
 	return
+}
+
+// optFile specifies the printer configuration file.
+var optFile = argv.Option{
+	Name:      "--file",
+	Help:      "Printer configuration file (required)",
+	HelpArg:   "path",
+	Required:  true,
+	Singleton: true,
+	Complete:  argv.CompleteOSPath,
+	Validate: func(path string) error {
+		if path == "" {
+			return errors.New("empty file name")
+		}
+		return nil
+	},
 }
 
 // optID describes the --id option.
@@ -361,7 +378,7 @@ func optUserGet(inv *argv.Invocation) string {
 var optPrinter = argv.Option{
 	Name: "--printer",
 	Help: "Specify printer URI or printer name.\n" +
-		"Use mfp-cups get-printers for the list.",
+		"Use mfp-cups list-printers for the list.",
 	HelpArg:  "URI|name",
 	Validate: argv.ValidateAny,
 	Complete: optPrinterGetComplete,
