@@ -13,7 +13,14 @@ import (
 	"net"
 	"sync"
 	"syscall"
+	"time"
 )
+
+// autoTLSDetectTimeout limits the time the client has to send
+// its first bytes, required for TLS detection.
+//
+// If client sends nothing during that time, connection is dropped.
+const autoTLSDetectTimeout = 30 * time.Second
 
 // autoTLSListener wraps net.Listener and provides additional
 // functionality by multiplexing incoming connections into
@@ -26,6 +33,8 @@ type autoTLSListener struct {
 	wait             sync.Cond             // Wait queue
 	haveAccepter     bool                  // Have accepting goroutine
 	closed           bool                  // Listener is closed
+	err              error                 // Not yet reported parent error
+	timeout          time.Duration         // TLS detection timeout
 	parent           net.Listener          // Parent listener
 	plain, encrypted autoTLSListenerQueue  // Queues of connections
 	pending          map[net.Conn]struct{} // Detect in progress
@@ -83,6 +92,7 @@ func newAutoTLSListener(parent net.Listener) (
 
 	atl = &autoTLSListener{
 		parent:  parent,
+		timeout: autoTLSDetectTimeout,
 		pending: make(map[net.Conn]struct{}),
 	}
 
@@ -96,9 +106,12 @@ func newAutoTLSListener(parent net.Listener) (
 
 // accept waits for a new connection.
 //
-// It receives all connections from the parent listener, classifies
-// them as plain/encrypted and returns the connection of desired
-// type as soon as it becomes available.
+// It returns the connection of desired type (plain/encrypted) as
+// soon as it becomes available.
+//
+// The connections are accepted and classified in background, so
+// a slow or broken client doesn't affect others. Only errors from
+// the parent listener are reported to the caller.
 func (atl *autoTLSListener) accept(encrypted bool) (net.Conn, error) {
 	// Choose the appropriate queue.
 	queue := &atl.plain
@@ -122,27 +135,39 @@ func (atl *autoTLSListener) accept(encrypted bool) (net.Conn, error) {
 			return nil, errAutoTLSListenerClosed
 		}
 
-		// Somebody already waits on parent.Accept()?
-		if atl.haveAccepter {
-			atl.wait.Wait()
-			continue
-		}
-
-		// We are that happy accepter.
-		atl.haveAccepter = true
-
-		atl.lock.Unlock()
-		err := atl.acceptWait()
-		atl.lock.Lock()
-
-		atl.haveAccepter = false
-
-		atl.wait.Broadcast()
-
-		if err != nil {
+		// Parent listener has failed? Report the error once.
+		// If caller retries, we will retry on the parent too.
+		if atl.err != nil {
+			err := atl.err
+			atl.err = nil
 			return nil, err
 		}
+
+		// Make sure somebody waits on parent.Accept()
+		if !atl.haveAccepter {
+			atl.haveAccepter = true
+			go atl.acceptLoop()
+		}
+
+		atl.wait.Wait()
 	}
+}
+
+// acceptLoop accepts connections from the parent listener until error.
+// It runs on its own goroutine, started on demand by the accept().
+func (atl *autoTLSListener) acceptLoop() {
+	var err error
+	for err == nil {
+		err = atl.acceptWait()
+	}
+
+	atl.lock.Lock()
+
+	atl.haveAccepter = false
+	atl.err = err
+	atl.wait.Broadcast()
+
+	atl.lock.Unlock()
 }
 
 // close closes the listener.
@@ -171,63 +196,76 @@ func (atl *autoTLSListener) close() {
 }
 
 // acceptWait waits for the next incoming connection on a parent listener.
-// Then, on success, if calls detectTLS() and pushes connection into
-// the appropriate (plain/encrypted) queue.
+// Then, on success, it starts classification of the connection in background.
+//
+// It returns error only if the parent listener fails or is closed.
 func (atl *autoTLSListener) acceptWait() error {
-	var withTLS bool
-
-	// Accept a connection. Detect TLS on it.
+	// Accept a connection.
 	c, err := atl.parent.Accept()
-	if err == nil {
-		// Add connection to atl.pending, so if listener will
-		// be closed from another goroutine, it will be aware of
-		// our connection and will unblock the atl.detectTLS().
-		//
-		// If listener is already closed, just drop the newly
-		// accepted connection and return.
-		atl.lock.Lock()
-
-		closed := atl.closed
-		if !closed {
-			atl.pending[c] = struct{}{}
-		}
-
-		atl.lock.Unlock()
-
-		if closed {
-			connAbort(c)
-			return errAutoTLSListenerClosed
-		}
-
-		// Detect TLS
-		withTLS, err = atl.detectTLS(c)
+	if err != nil {
+		return err
 	}
+
+	// Add connection to atl.pending, so if listener will
+	// be closed from another goroutine, it will be aware of
+	// our connection and will unblock the atl.detectTLS().
+	//
+	// If listener is already closed, just drop the newly
+	// accepted connection and return.
+	atl.lock.Lock()
+
+	closed := atl.closed
+	if !closed {
+		atl.pending[c] = struct{}{}
+	}
+
+	atl.lock.Unlock()
+
+	if closed {
+		connAbort(c)
+		return errAutoTLSListenerClosed
+	}
+
+	// Client may be slow in sending its first bytes, so don't
+	// let it block other clients.
+	go atl.classify(c)
+
+	return nil
+}
+
+// classify calls detectTLS() for the newly accepted connection and pushes
+// connection into the appropriate (plain/encrypted) queue.
+//
+// If detection fails, only this particular connection is dropped.
+func (atl *autoTLSListener) classify(c net.Conn) {
+	// Detect TLS
+	c.SetReadDeadline(time.Now().Add(atl.timeout))
+	withTLS, err := atl.detectTLS(c)
+	c.SetReadDeadline(time.Time{})
 
 	// Delete connection from pending and push it into
 	// the appropriate queue.
-	//
-	// Possible errors are also handled here, under the lock.
 	atl.lock.Lock()
 
 	delete(atl.pending, c)
+
+	drop := atl.closed || err != nil
 	switch {
-	case atl.closed:
-		err = errAutoTLSListenerClosed
-	case err != nil:
+	case drop:
 	case withTLS:
 		atl.encrypted.push(c)
 	default:
 		atl.plain.push(c)
 	}
 
+	atl.wait.Broadcast()
+
 	atl.lock.Unlock()
 
 	// Drop the connection in a case of an error.
-	if c != nil && err != nil {
+	if drop {
 		connAbort(c)
 	}
-
-	return err
 }
 
 // detectTLS detects if connection is encrypted or plain.
@@ -255,7 +293,7 @@ func (atl *autoTLSListener) detectTLSRawConn(rawconn syscall.RawConn) (
 
 	buf := make([]byte, 16)
 
-	rawconn.Read(func(fd uintptr) bool {
+	err2 := rawconn.Read(func(fd uintptr) bool {
 		var n int
 		n, _, err = syscall.Recvfrom(int(fd), buf,
 			syscall.MSG_PEEK)
@@ -271,6 +309,12 @@ func (atl *autoTLSListener) detectTLSRawConn(rawconn syscall.RawConn) (
 
 		return false
 	})
+
+	// If wait was interrupted (due to timeout or because connection
+	// was closed), err2 contains the actual reason.
+	if err2 != nil {
+		err = err2
+	}
 
 	if err == nil {
 		withTLS = buf[0] == 0x16
