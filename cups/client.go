@@ -46,7 +46,31 @@ func (c *Client) SetDecoderOptions(opt *ipp.DecoderOptions) {
 // PrinterURI returns printer URI for the specified printer name
 // (the queue name, in CUPS terms).
 func (c *Client) PrinterURI(name string) string {
-	return "ipp://localhost/printers/" + name
+	return "ipp://localhost/printers/" + url.PathEscape(name)
+}
+
+// UniquePrinterName returns name if available, otherwise the first
+// available name obtained by calling [NextPrinterName] repeatedly.
+func (c *Client) UniquePrinterName(ctx context.Context, name string) (string, error) {
+	for {
+		rq := &ipp.GetPrinterAttributesRequest{
+			RequestHeader:       ipp.DefaultRequestHeader,
+			PrinterURI:          c.PrinterURI(name),
+			RequestedAttributes: []string{"printer-name"},
+		}
+		rsp := &cupsPrinterConfigurationResponse{}
+		if err := c.IPPClient.Do(ctx, rq, rsp); err != nil {
+			return "", err
+		}
+		switch rsp.Status {
+		case goipp.StatusErrorNotFound:
+			return name, nil
+		case goipp.StatusOk:
+			name = NextPrinterName(name)
+		default:
+			return "", fmt.Errorf("IPP: %s", rsp.Status)
+		}
+	}
 }
 
 // CUPSAddModifyPrinter adds or modifies the specified print queue.
@@ -180,6 +204,13 @@ func (c *Client) CUPSGetPrinters(ctx context.Context,
 	err := c.IPPClient.Do(ctx, rq, rsp)
 	if err != nil {
 		return nil, err
+	}
+	// CUPS returns not-found when there are no destinations.
+	if rsp.Status == goipp.StatusErrorNotFound {
+		return nil, nil
+	}
+	if rsp.Status != goipp.StatusOk {
+		return nil, fmt.Errorf("IPP: %s", rsp.Status)
 	}
 
 	return rsp.Printer, nil

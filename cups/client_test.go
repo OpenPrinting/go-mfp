@@ -39,6 +39,63 @@ func TestCUPS(t *testing.T) {
 	//fmt.Printf("%#v", rsp)
 }
 
+func TestUniquePrinterName(t *testing.T) {
+	const prefix = "ipp://localhost/printers/"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var msg goipp.Message
+		if err := msg.Decode(r.Body); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var rq ipp.GetPrinterAttributesRequest
+		if err := rq.Decode(&msg, nil); err != nil || msg.Code != goipp.Code(rq.GetOp()) {
+			t.Errorf("Unexpected request: %v, %v", msg.Code, err)
+		}
+		if !reflect.DeepEqual(rq.RequestedAttributes, []string{"printer-name"}) {
+			t.Errorf("Requested attributes: %v", rq.RequestedAttributes)
+		}
+
+		status := goipp.StatusErrorNotFound
+		switch rq.PrinterURI {
+		case prefix + "Office", prefix + "Office-2", prefix + "Office-4":
+			status = goipp.StatusOk
+		case prefix + "Denied":
+			status = goipp.StatusErrorForbidden
+		}
+		rsp := goipp.NewResponse(msg.Version, status, msg.RequestID)
+		if status == goipp.StatusOk {
+			name := strings.TrimPrefix(rq.PrinterURI, prefix)
+			rsp.Printer.Add(goipp.MakeAttribute("printer-name", goipp.TagName, goipp.String(name)))
+		}
+		w.Header().Set("Content-Type", "application/ipp")
+		if err := rsp.Encode(w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := NewClient(u, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for _, test := range []struct{ name, want string }{
+		{"Free", "Free"},
+		{"Office", "Office-3"},
+		{"Office-4", "Office-5"},
+	} {
+		if got, err := client.UniquePrinterName(ctx, test.name); err != nil || got != test.want {
+			t.Errorf("UniquePrinterName(%q) = %q, %v, want %q", test.name, got, err, test.want)
+		}
+	}
+	if _, err := client.UniquePrinterName(ctx, "Denied"); err == nil {
+		t.Error("Expected a lookup error")
+	}
+}
+
 func TestCUPSAddModifyPrinterPPD(t *testing.T) {
 	const printerURI = "ipp://localhost/printers/Test"
 	withMonitor := &ipp.CUPSPrinterConfiguration{
