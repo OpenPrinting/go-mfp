@@ -57,9 +57,13 @@ func Decode(ns Namespace, in io.Reader) (Element, error) {
 
 			// Decode attributes
 			for _, attr := range t.Attr {
-				if attr.Name.Space == "xmlns" {
-					// Skip xmlns attributes, they
-					// are for XML namespace management.
+				if attr.Name.Space == "xmlns" ||
+					(attr.Name.Space == "" &&
+						attr.Name.Local == "xmlns") {
+					// Skip xmlns attributes (both
+					// xmlns:prefix="..." and the default
+					// xmlns="..."), they are for XML
+					// namespace management.
 					// On encoding we insert them
 					// automatically, so they are
 					// removed on decoding, for symmetry.

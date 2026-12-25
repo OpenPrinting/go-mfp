@@ -95,3 +95,45 @@ func TestDecode(t *testing.T) {
 			fmtexp, fmtout)
 	}
 }
+
+// TestDecodeDefaultNamespace tests that Decode drops the default
+// namespace declaration (xmlns="..."), as it does for the prefixed
+// ones (xmlns:prefix="...").
+func TestDecodeDefaultNamespace(t *testing.T) {
+	ns := Namespace{
+		{URL: `http://example.com/a`, Prefix: `a`},
+	}
+
+	in := `` +
+		`<?xml version="1.0" ?>` +
+		`<env xmlns="http://example.com/a" attr="value">` +
+		`  <elem>body</elem>` +
+		`</env>` +
+		``
+
+	expect := Element{
+		Name: "a:env",
+		Attrs: []Attr{
+			{Name: "attr", Value: "value"},
+		},
+		Children: []Element{
+			{
+				Name: "a:elem",
+				Text: "body",
+			},
+		},
+	}
+
+	out, err := Decode(ns, bytes.NewReader([]byte(in)))
+	if err != nil {
+		t.Errorf("%s", err)
+		return
+	}
+
+	if !out.Equal(expect) {
+		fmtexp := expect.EncodeIndentString(nil, "  ")
+		fmtout := out.EncodeIndentString(nil, "  ")
+		t.Errorf("expected:\n%s\npresent:\n%s\n",
+			fmtexp, fmtout)
+	}
+}
