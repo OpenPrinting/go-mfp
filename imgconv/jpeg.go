@@ -209,10 +209,19 @@ func jpegFillInputBufferCallback(jpeg C.j_decompress_ptr) C.boolean {
 	p := (cgo.Handle)(unsafe.Pointer(jpeg.client_data)).Value()
 	reader := p.(*jpegReader)
 
-	n, err := reader.input.Read(reader.buf[:])
-	if err != nil {
-		reader.setError(err)
-		return 0
+	// Note, io.Reader may return the last portion of data together
+	// with the io.EOF, so error matters only if there is no data.
+	n := 0
+	for n == 0 {
+		var err error
+		n, err = reader.input.Read(reader.buf[:])
+		if n == 0 && err != nil {
+			if err == io.EOF {
+				err = io.ErrUnexpectedEOF
+			}
+			reader.setError(err)
+			return 0
+		}
 	}
 
 	reader.jpeg.src.bytes_in_buffer = C.size_t(n)
@@ -247,8 +256,10 @@ func jpegSkipInputDataCallback(jpeg C.j_decompress_ptr, n C.long) {
 	skip -= reader.jpeg.src.bytes_in_buffer
 	reader.jpeg.src.bytes_in_buffer = 0
 
-	lim := io.LimitedReader{R: reader.input, N: int64(skip)}
-	_, err := io.Copy(io.Discard, &lim)
+	_, err := io.CopyN(io.Discard, reader.input, int64(skip))
+	if err == io.EOF {
+		err = io.ErrUnexpectedEOF
+	}
 
 	reader.setError(err)
 }
