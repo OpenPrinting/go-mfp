@@ -221,13 +221,13 @@
     <record>
       <collection>Printer Description</collection>
       <name>printer-error-policy</name>
-      <syntax>keyword</syntax>
+      <syntax>keyword | name(MAX)</syntax>
       <xref data="https://www.cups.org/doc/spec-ipp.html" type="uri">CUPS</xref>
     </record>
     <record>
       <collection>Printer Description</collection>
       <name>printer-error-policy-supported</name>
-      <syntax>1setOf keyword</syntax>
+      <syntax>1setOf (keyword | name(MAX))</syntax>
       <xref data="https://www.cups.org/doc/spec-ipp.html" type="uri">CUPS</xref>
     </record>
     <record>

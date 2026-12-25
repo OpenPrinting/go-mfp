@@ -8732,14 +8732,14 @@ var PrinterDescription = map[string]*DefAttr{
 		SetOf: false,
 		Min:   1,
 		Max:   255,
-		Tags:  []goipp.Tag{goipp.TagKeyword},
+		Tags:  []goipp.Tag{goipp.TagKeyword, goipp.TagName},
 	},
 	// Printer Description/printer-error-policy-supported (CUPS)
 	"printer-error-policy-supported": &DefAttr{
 		SetOf: true,
 		Min:   1,
 		Max:   255,
-		Tags:  []goipp.Tag{goipp.TagKeyword},
+		Tags:  []goipp.Tag{goipp.TagKeyword, goipp.TagName},
 	},
 	// Printer Description/printer-fax-log-uri (PWG5100.15)
 	"printer-fax-log-uri": &DefAttr{
