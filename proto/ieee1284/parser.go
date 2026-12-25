@@ -192,9 +192,12 @@ func (p *Printer) feedDocument() bool {
 		// PostScript interpreters treat Ctrl-D as
 		// end-of-file when received over a communication
 		// channel.
+		//
+		// It doesn't apply to PDF, which is binary and may
+		// contain this byte anywhere.
 		if b == 0x04 {
 			switch p.format {
-			case imgconv.MIMETypePostScript, imgconv.MIMETypePDF,
+			case imgconv.MIMETypePostScript,
 				imgconv.MIMETypeText, "":
 				p.docBuf = append(p.docBuf, p.buf[:i]...)
 				p.emitDocument()

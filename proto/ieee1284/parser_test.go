@@ -71,7 +71,6 @@ func TestParserPJLPDF(t *testing.T) {
 	job.WriteString("@PJL SET COPIES=1\r\n")
 	job.WriteString("@PJL ENTER LANGUAGE=PDF\r\n")
 	job.WriteString(pdfContent)
-	job.WriteByte(0x04)
 	job.WriteString(uel + "@PJL\r\n")
 	job.WriteString("@PJL EOJ NAME=\"pdf-test\"\r\n")
 	job.WriteString(uel)
@@ -196,7 +195,6 @@ func TestParserMultipleJobs(t *testing.T) {
 	stream.WriteString("@PJL JOB NAME=\"job2\"\r\n")
 	stream.WriteString("@PJL ENTER LANGUAGE=PDF\r\n")
 	stream.WriteString(pdfContent)
-	stream.WriteByte(0x04)
 	stream.WriteString(uel + "@PJL\r\n")
 	stream.WriteString("@PJL EOJ NAME=\"job2\"\r\n")
 	stream.WriteString(uel)
@@ -424,5 +422,38 @@ func TestParserChunkedPJLLine(t *testing.T) {
 	if !bytes.Equal(results[0].data, []byte(psContent)) {
 		t.Errorf("document data mismatch:\ngot:  %q\nwant: %q",
 			results[0].data, psContent)
+	}
+}
+
+// TestParserPDFBinary tests that the 0x04 byte within the binary PDF
+// data is not interpreted as the end of document.
+func TestParserPDFBinary(t *testing.T) {
+	pdf := []byte("%PDF-1.4\nstream\n\x00\x04\xff\x04\nendstream\n%%EOF\n")
+
+	tests := []struct {
+		name string
+		data []byte
+	}{
+		{"raw", pdf},
+		{"PJL", []byte(uel + "@PJL ENTER LANGUAGE=PDF\r\n" +
+			string(pdf) + uel)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var results []docResult
+			p := NewPrinter(newTestContext(), testHandler(&results))
+
+			p.Write(tt.data)
+			p.Flush()
+
+			if len(results) != 1 {
+				t.Fatalf("expected 1 document, got %d", len(results))
+			}
+			if !bytes.Equal(results[0].data, pdf) {
+				t.Errorf("document data mismatch:\ngot:  %q\nwant: %q",
+					results[0].data, pdf)
+			}
+		})
 	}
 }
