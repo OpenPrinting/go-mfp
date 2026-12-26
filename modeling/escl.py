@@ -7,7 +7,6 @@
 # eSCL-related definitions
 
 from uuid import UUID
-from typing import TypedDict
 from helpers import collection, keyword
 
 # eSCL types
@@ -167,11 +166,70 @@ class UnsupportedDocumentFormat (keyword): pass
 class WaitingForUserAction (keyword): pass
 class WarningsDetected (keyword): pass
 
-class ImageFilter(TypedDict):
-    OutputFormat: str
-    XResolution: int
-    YResolution: int
-    ColorMode: str
+# ImageFilter defines conversion of the images, returned by the
+# scanner. All fields are optional, None means "no conversion":
+#
+#   OutputFormat: str   -- MIME type, e.g., "image/jpeg"
+#   XResolution:  int   -- X resolution, DPI
+#   YResolution:  int   -- Y resolution, DPI
+#   ColorMode:    keyword (escl.RGB24, escl.Grayscale8, ...)
+class ImageFilter(collection): pass
+
+# JobRef refers to the scan job by its JobUri. Hooks may change JobUri.
+class JobRef(collection): pass
+
+# ScanJobsResponse is the response to the ScanJobs request.
+# Hooks may change JobUri (it becomes the Location: header).
+class ScanJobsResponse(collection): pass
+
+# HookSet holds hooks for one eSCL operation.
+#
+# Hooks are called as hook(q, obj), where q is the query.Query and
+# obj is the eSCL object, specific to the operation. Hooks modify
+# obj in place and may reject the query by raising query.HTTPError.
+#
+# __slots__ protects against misspelled hook names: assigning
+# escl.hook.ScanJobs.reqest raises AttributeError.
+class HookSet:
+    __slots__ = ("request", "response")
+
+    def __init__(self):
+        self.request = None
+        self.response = None
+
+# HookSetRequestOnly is the HookSet for operations without response hook.
+class HookSetRequestOnly:
+    __slots__ = ("request",)
+
+    def __init__(self):
+        self.request = None
+
+# HookTable is the table of eSCL hooks, by operation:
+#
+#   Operation             .request gets       .response gets
+#   ScannerCapabilities   None                escl.ScannerCapabilities
+#   ScannerStatus         None                escl.ScannerStatus
+#   ScanJobs              escl.ScanSettings   escl.ScanJobsResponse
+#   NextDocument          escl.JobRef         escl.ImageFilter
+#   DeleteJob             escl.JobRef         -
+class HookTable:
+    __slots__ = ("ScannerCapabilities", "ScannerStatus", "ScanJobs",
+                 "NextDocument", "DeleteJob")
+
+    def __init__(self):
+        self.ScannerCapabilities = HookSet()
+        self.ScannerStatus = HookSet()
+        self.ScanJobs = HookSet()
+        self.NextDocument = HookSet()
+        self.DeleteJob = HookSetRequestOnly()
+
+# hook is the model-settable table of eSCL hooks. For example:
+#
+#   def on_scan_jobs(q: query.Query, ss: escl.ScanSettings):
+#       ...
+#
+#   escl.hook.ScanJobs.request = on_scan_jobs
+hook = HookTable()
 
 # caps is the model-settable variable that defines the
 # eSCL scanner capabilities
