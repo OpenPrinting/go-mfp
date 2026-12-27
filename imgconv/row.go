@@ -416,9 +416,10 @@ func (r RowGrayFP32) Set(x int, c color.Color) {
 		r[x] = float32(c.Y) / 0xff
 	case color.Gray16:
 		r[x] = float32(c.Y) / 0xffff
+	default:
+		c2 := color.Gray16Model.Convert(c).(color.Gray16)
+		r[x] = float32(c2.Y) / 0xffff
 	}
-	c2 := color.Gray16Model.Convert(c).(color.Gray16)
-	r[x] = float32(c2.Y) / 0xffff
 }
 
 // Slice returns a [low:high] sub-slice of the original Row.
@@ -553,13 +554,13 @@ func (r RowRGBAFP32) Set(x int, c color.Color) {
 		s[1] = float32(c.G) / 0xffff
 		s[2] = float32(c.B) / 0xffff
 		s[3] = float32(c.A) / 0xffff
+	default:
+		c2 := color.RGBA64Model.Convert(c).(color.RGBA64)
+		s[0] = float32(c2.R) / 0xffff
+		s[1] = float32(c2.G) / 0xffff
+		s[2] = float32(c2.B) / 0xffff
+		s[3] = float32(c2.A) / 0xffff
 	}
-
-	c2 := color.RGBA64Model.Convert(c).(color.RGBA64)
-	s[0] = float32(c2.R) / 0xffff
-	s[1] = float32(c2.G) / 0xffff
-	s[2] = float32(c2.B) / 0xffff
-	s[3] = float32(c2.A) / 0xffff
 }
 
 // Slice returns a [low:high] sub-slice of the original Row.
