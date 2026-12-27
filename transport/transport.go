@@ -32,6 +32,10 @@ type Transport struct {
 
 // NewTransport creates a new Transport. Provided [http.Transport]
 // is only used as a configuration template.
+//
+// Transport always connects directly to the destination. HTTP proxy,
+// if configured in the template or by the environment variables, is
+// not used.
 func NewTransport(template *http.Transport) *Transport {
 	if template == nil {
 		template = http.DefaultTransport.(*http.Transport).Clone()
@@ -44,6 +48,15 @@ func NewTransport(template *http.Transport) *Transport {
 	}
 
 	tr.DialContext = tr.dialContext
+
+	// Transport.RoundTrip encodes the destination network into the
+	// URL.Host and dialContext decodes it back. The http.Transport's
+	// proxy support sees this encoded address, so it doesn't recognize
+	// localhost and NO_PROXY hosts, and calls dialContext with the
+	// address of the proxy, which is not encoded.
+	//
+	// Note, http.DefaultTransport takes proxy from the environment.
+	tr.Proxy = nil
 
 	return tr
 }

@@ -10,11 +10,16 @@ package transport
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -191,6 +196,84 @@ func TestTransportDial(t *testing.T) {
 		if addr != test.addr {
 			t.Errorf("%q: addr expected %q, present %q",
 				test.dest, test.addr, addr)
+		}
+	}
+}
+
+// TestTransportNoProxy tests that Transport connects directly to the
+// destination, even if HTTP proxy is configured in the template.
+//
+// The http.DefaultTransport, used by default, has the proxy configured
+// if the http_proxy or https_proxy environment variables are set.
+func TestTransportNoProxy(t *testing.T) {
+	const response = "direct"
+
+	handler := http.HandlerFunc(
+		func(w http.ResponseWriter, _ *http.Request) {
+			io.WriteString(w, response)
+		})
+
+	// Create HTTP, HTTPS and UNIX servers
+	plain := httptest.NewServer(handler)
+	defer plain.Close()
+
+	encrypted := httptest.NewTLSServer(handler)
+	defer encrypted.Close()
+
+	path := filepath.Join(t.TempDir(), "sock")
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatalf("%s", err)
+	}
+
+	unix := &http.Server{Handler: handler}
+	go unix.Serve(l)
+	defer unix.Close()
+
+	// Create Transport with the proxy in the template
+	template := http.DefaultTransport.(*http.Transport).Clone()
+	template.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	template.Proxy = http.ProxyURL(
+		&url.URL{Scheme: "http", Host: "proxy.example.com:3128"})
+
+	tr := NewTransport(template)
+	defer tr.CloseIdleConnections()
+
+	// Test all supported schemes
+	tests := []string{
+		"http://" + plain.Listener.Addr().String(),
+		"ipp://" + plain.Listener.Addr().String(),
+		"https://" + encrypted.Listener.Addr().String(),
+		"ipps://" + encrypted.Listener.Addr().String(),
+		"unix:" + path,
+	}
+
+	for _, test := range tests {
+		rq, err := NewRequest(context.Background(),
+			"GET", MustParseURL(test), nil)
+		if err != nil {
+			t.Errorf("%s: %s", test, err)
+			continue
+		}
+
+		rsp, err := tr.RoundTrip(rq)
+		if err != nil {
+			t.Errorf("%s: %s", test, err)
+			continue
+		}
+
+		body, err := io.ReadAll(rsp.Body)
+		rsp.Body.Close()
+
+		if err != nil {
+			t.Errorf("%s: %s", test, err)
+			continue
+		}
+
+		if string(body) != response {
+			t.Errorf("%s: response mismatch:\n"+
+				"expected: %q\npresent:  %q",
+				test, response, body)
 		}
 	}
 }
