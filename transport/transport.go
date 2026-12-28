@@ -131,10 +131,10 @@ func (tr *Transport) RoundTrip(rq *http.Request) (*http.Response, error) {
 	// of original request. We need that because we can't
 	// patch the original request.
 	newRQ := rq.WithContext(rq.Context())
-	newRQ.URL = newURL
 	if newRQ.Host == "" {
-		newRQ.Host = oldURL.Hostname()
+		requestAdjustHost(newRQ, oldURL)
 	}
+	newRQ.URL = newURL
 
 	return tr.Transport.RoundTrip(newRQ)
 }
