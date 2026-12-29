@@ -177,9 +177,13 @@ func TokenizeEx(line string) (argv []string, tail, tailspc string, err error) {
 				}
 			} else {
 				token += string([]byte{byte(acc)})
-				if c == '"' {
+				switch c {
+				case '"':
 					state = tkWord
-				} else {
+				case '\\':
+					state = tkQuoteBs
+					tail = `\`
+				default:
 					token += string(c)
 					state = tkQuote
 				}
@@ -198,9 +202,13 @@ func TokenizeEx(line string) (argv []string, tail, tailspc string, err error) {
 				}
 			} else {
 				token += string([]byte{byte(acc)})
-				if c == '"' {
+				switch c {
+				case '"':
 					state = tkWord
-				} else {
+				case '\\':
+					state = tkQuoteBs
+					tail = `\`
+				default:
 					token += string(c)
 					state = tkQuote
 				}

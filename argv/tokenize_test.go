@@ -105,6 +105,53 @@ func TestTokenize(t *testing.T) {
 		},
 
 		{
+			in:   `"\1\n"`,
+			argv: []string{"\x01\n"},
+		},
+
+		{
+			in:   `"\12\t"`,
+			argv: []string{"\x0a\t"},
+		},
+
+		{
+			in:   `"\0\"x"`,
+			argv: []string{"\x00\"x"},
+		},
+
+		{
+			in:   `"\1\\"`,
+			argv: []string{"\x01\\"},
+		},
+
+		{
+			in:   `"\1\0"`,
+			argv: []string{"\x01\x00"},
+		},
+
+		{
+			in:   `"\x1\n"`,
+			argv: []string{"\x01\n"},
+		},
+
+		{
+			in:   `"\x1\"x"`,
+			argv: []string{"\x01\"x"},
+		},
+
+		{
+			// Existing accumulator behavior emits 0x00 when \x has no hex digits.
+			in:   `"\x\n"`,
+			argv: []string{"\x00\n"},
+		},
+
+		{
+			in:   `"\x1\" foo`,
+			argv: []string{"\x01\" foo"},
+			err:  `unterminated string`,
+		},
+
+		{
 			in:   `"-\"-"`,
 			argv: []string{string([]byte{'-', '"', '-'})},
 		},
@@ -229,6 +276,27 @@ func TestTokenizeEx(t *testing.T) {
 			tail:    ``,
 			tailspc: "",
 			err:     `unterminated string`,
+		},
+
+		{
+			in:   `"\1\`,
+			argv: []string{"\x01"},
+			tail: `\`,
+			err:  `unterminated string`,
+		},
+
+		{
+			in:   `"\x1\`,
+			argv: []string{"\x01"},
+			tail: `\`,
+			err:  `unterminated string`,
+		},
+
+		{
+			in:   `"\1\x3`,
+			argv: []string{"\x01"},
+			tail: `\x3`,
+			err:  `unterminated string`,
 		},
 	}
 
