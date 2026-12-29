@@ -110,6 +110,8 @@ func TestClientRedirectHost(t *testing.T) {
 		{"http://[::1]/target", "[::1]"},
 		{"http://[::1]:8080/target", "[::1]:8080"},
 		{"ipp://localhost/target", "localhost:631"},
+		{"ipp://localhost:/target", "localhost:631"},
+		{"http://localhost:/target", "localhost"},
 	}
 
 	// Create loopbacked Client and Server

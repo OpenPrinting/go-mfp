@@ -62,7 +62,8 @@ func requestAdjustHost(rq *http.Request, u *url.URL) {
 		return
 	}
 
-	rq.Host, _ = missed.StringsCutSuffix(u.Host, portCut)
+	rq.Host, _ = missed.StringsCutSuffix(
+		strings.TrimSuffix(u.Host, ":"), portCut)
 	if u.Port() == "" {
 		rq.Host += portAdd
 	}
