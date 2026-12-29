@@ -94,3 +94,57 @@ func TestClientRedirect(t *testing.T) {
 		return
 	}
 }
+
+// TestClientRedirectHost tests that redirected requests are sent
+// with the proper Host header
+func TestClientRedirectHost(t *testing.T) {
+	type testData struct {
+		location string // Redirect location
+		host     string // Expected Host after redirect
+	}
+
+	tests := []testData{
+		{"/target", "localhost:8080"},
+		{"http://localhost/target", "localhost"},
+		{"http://127.0.0.1:8080/target", "127.0.0.1:8080"},
+		{"http://[::1]/target", "[::1]"},
+		{"http://[::1]:8080/target", "[::1]:8080"},
+		{"ipp://localhost/target", "localhost:631"},
+		{"ipp://localhost:/target", "localhost:631"},
+		{"http://localhost:/target", "localhost"},
+	}
+
+	// Create loopbacked Client and Server
+	tr, l := NewLoopback()
+
+	var location, host string
+	handler := func(w http.ResponseWriter, rq *http.Request) {
+		host = rq.Host
+		if rq.URL.Path != "/target" {
+			w.Header().Set("Location", location)
+			w.WriteHeader(http.StatusFound)
+		}
+	}
+
+	srv := &http.Server{Handler: http.HandlerFunc(handler)}
+	defer srv.Close()
+	go srv.Serve(l)
+
+	clnt := NewClient(tr)
+
+	for _, test := range tests {
+		location = test.location
+
+		rsp, err := clnt.Get("http://localhost:8080/")
+		if err != nil {
+			t.Errorf("%q: %s", test.location, err)
+			continue
+		}
+		rsp.Body.Close()
+
+		if host != test.host {
+			t.Errorf("%q: Host expected %q, present %q",
+				test.location, test.host, host)
+		}
+	}
+}
