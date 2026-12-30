@@ -11,6 +11,7 @@ package abstract
 import (
 	"bytes"
 	"io"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -103,23 +104,6 @@ type testFilterEncoder struct {
 func (e *testFilterEncoder) Write(imgconv.Row) error { return nil }
 func (e *testFilterEncoder) Close() error            { return nil }
 
-// mockFilterDocument allows controlling the underlying Document calls.
-type mockFilterDocument struct {
-	nextFunc  func() (DocumentFile, error)
-	closeFunc func()
-}
-
-func (d *mockFilterDocument) Resolution() Resolution { return Resolution{} }
-func (d *mockFilterDocument) Next() (DocumentFile, error) {
-	return d.nextFunc()
-}
-func (d *mockFilterDocument) Close() error {
-	if d.closeFunc != nil {
-		d.closeFunc()
-	}
-	return nil
-}
-
 // waitForTestSignal waits for a test goroutine to signal completion.
 func waitForTestSignal(t *testing.T, ch <-chan struct{}) {
 	t.Helper()
@@ -184,53 +168,167 @@ func TestFilterDocumentFileCloseWaitsForRead(t *testing.T) {
 	}
 }
 
-// TestFilterNextAndCloseAreSerialized tests that concurrent Next and Close
-// calls do not access the underlying document simultaneously.
-func TestFilterNextAndCloseAreSerialized(t *testing.T) {
-	nextStarted := make(chan struct{})
-	allowNext := make(chan struct{})
-	documentClosed := make(chan struct{})
+// blockingDocumentFile blocks while reading until its pipe is closed.
+type blockingDocumentFile struct {
+	reader      *io.PipeReader
+	readStarted chan struct{}
+	readOnce    sync.Once
+}
 
-	doc := &mockFilterDocument{
-		nextFunc: func() (DocumentFile, error) {
-			close(nextStarted)
-			<-allowNext
-			return nil, io.EOF
-		},
-		closeFunc: func() {
-			close(documentClosed)
-		},
-	}
+func (f *blockingDocumentFile) Format() string {
+	return imgconv.MIMETypePNG
+}
 
-	filter := NewFilter(doc, FilterOptions{})
+func (f *blockingDocumentFile) Read(p []byte) (int, error) {
+	f.readOnce.Do(func() {
+		close(f.readStarted)
+	})
+	return f.reader.Read(p)
+}
 
-	nextDone := make(chan error, 1)
-	go func() {
-		_, err := filter.Next()
-		nextDone <- err
-	}()
+// blockingDocument provides a document whose Close interrupts a blocked read.
+type blockingDocument struct {
+	file   *blockingDocumentFile
+	writer *io.PipeWriter
+}
 
-	waitForTestSignal(t, nextStarted)
+func (d *blockingDocument) Resolution() Resolution {
+	return Resolution{200, 200}
+}
 
-	closeDone := make(chan error, 1)
-	go func() {
-		closeDone <- filter.Close()
-	}()
+func (d *blockingDocument) Next() (DocumentFile, error) {
+	return d.file, nil
+}
 
-	select {
-	case err := <-closeDone:
-		t.Fatalf("Close returned before Next finished: %v", err)
-	case <-time.After(50 * time.Millisecond):
-	}
+func (d *blockingDocument) Close() error {
+	return d.writer.Close()
+}
 
-	close(allowNext)
+type pipeReader struct {
+	imgconv.Reader
+	reader      *io.PipeReader
+	readStarted chan struct{}
+	readOnce    sync.Once
+}
 
-	if err := <-nextDone; err != io.EOF {
-		t.Fatalf("Next failed: %v", err)
-	}
-	if err := <-closeDone; err != nil {
-		t.Fatalf("Close failed: %v", err)
-	}
+func (p *pipeReader) Read(imgconv.Row) (int, error) {
+	p.readOnce.Do(func() {
+		close(p.readStarted)
+	})
 
-	waitForTestSignal(t, documentClosed)
+	var buf [1]byte
+	_, err := p.reader.Read(buf[:])
+	return 0, err
+}
+
+func (p *pipeReader) Close() {
+	_ = p.reader.Close()
+}
+
+// TestFilterCloseInterruptsBlockedOperations tests that Close interrupts
+// both a blocked Next() and a blocked Read().
+func TestFilterCloseInterruptsBlockedOperations(t *testing.T) {
+	t.Run("Next", func(t *testing.T) {
+		reader, writer := io.Pipe()
+		defer reader.Close()
+		defer writer.Close()
+
+		doc := &blockingDocument{
+			file: &blockingDocumentFile{
+				reader:      reader,
+				readStarted: make(chan struct{}),
+			},
+			writer: writer,
+		}
+
+		filter := NewFilter(doc, FilterOptions{})
+
+		nextDone := make(chan error, 1)
+		go func() {
+			_, err := filter.Next()
+			nextDone <- err
+		}()
+
+		waitForTestSignal(t, doc.file.readStarted)
+
+		closeDone := make(chan error, 1)
+		go func() {
+			closeDone <- filter.Close()
+		}()
+
+		select {
+		case err := <-nextDone:
+			if err == nil {
+				t.Fatal("Next() unexpectedly succeeded")
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("Next() remained blocked after Close()")
+		}
+
+		select {
+		case err := <-closeDone:
+			if err != nil {
+				t.Fatalf("Close() failed: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("Close() remained blocked")
+		}
+	})
+
+	t.Run("Read", func(t *testing.T) {
+		reader, writer := io.Pipe()
+		defer reader.Close()
+		defer writer.Close()
+
+		doc := &blockingDocument{
+			writer: writer,
+		}
+		filter := NewFilter(doc, FilterOptions{})
+
+		pipeline := &pipeReader{
+			reader:      reader,
+			readStarted: make(chan struct{}),
+		}
+
+		file := &filterDocumentFile{
+			filter:   filter,
+			pipeline: pipeline,
+			encoder:  &testFilterEncoder{},
+			row:      imgconv.RowEmpty{},
+			output:   &bytes.Buffer{},
+		}
+
+		filter.curfile = file
+
+		readDone := make(chan error, 1)
+		go func() {
+			_, err := file.Read(make([]byte, 16))
+			readDone <- err
+		}()
+
+		waitForTestSignal(t, pipeline.readStarted)
+
+		closeDone := make(chan error, 1)
+		go func() {
+			closeDone <- filter.Close()
+		}()
+
+		select {
+		case err := <-readDone:
+			if err == nil {
+				t.Fatal("Read() unexpectedly succeeded")
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("Read() remained blocked after Close()")
+		}
+
+		select {
+		case err := <-closeDone:
+			if err != nil {
+				t.Fatalf("Close() failed: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("Close() remained blocked")
+		}
+	})
 }

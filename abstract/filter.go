@@ -211,6 +211,7 @@ func (filter *Filter) Next() (DocumentFile, error) {
 // Close closes the Document. It implicitly closes the current
 // image being read.
 func (filter *Filter) Close() error {
+	filter.input.Close()
 	filter.mu.Lock()
 	defer filter.mu.Unlock()
 
@@ -223,7 +224,6 @@ func (filter *Filter) Close() error {
 		filter.curfile.close()
 		filter.curfile = nil
 	}
-	filter.input.Close()
 	return nil
 }
 
