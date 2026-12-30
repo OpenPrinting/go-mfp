@@ -373,19 +373,18 @@ func (scancaps *ScannerCapabilities) FillRequest(
 	case !req.Resolution.Valid():
 		err := ErrParam{ErrInvalidParam, "Resolution", req.Resolution}
 		return nil, err
-
-	default:
-		ok := false
-		for i := 0; i < len(profiles) && !ok; i++ {
-			prof := profiles[i]
-			ok = prof.AllowsResolution(req.Resolution)
-		}
-
-		if !ok {
-			return nil, ErrParam{ErrUnsupportedParam,
-				"Resolution", req.Resolution}
-		}
 	}
+
+	// Choose the default CCD channel from a profile that supports
+	// the requested or default resolution.
+	i := slices.IndexFunc(profiles, func(prof SettingsProfile) bool {
+		return prof.AllowsResolution(req.Resolution)
+	})
+	if i < 0 {
+		return nil, ErrParam{ErrUnsupportedParam,
+			"Resolution", req.Resolution}
+	}
+	prof := profiles[i]
 
 	// Check image processing parameters.
 	var err error
@@ -425,8 +424,6 @@ func (scancaps *ScannerCapabilities) FillRequest(
 	}
 
 	// Fixup final parameters
-	prof := profiles[0]
-
 	switch req.ColorMode {
 	case ColorModeBinary, ColorModeMono:
 		if req.CCDChannel == CCDChannelUnset &&

@@ -894,3 +894,38 @@ func TestScannerRequestValidate(t *testing.T) {
 		}
 	}
 }
+
+// The default CCD channel must come from a profile that supports
+// the selected resolution, even when the resolution is defaulted.
+func TestFillRequestCCDChannel(t *testing.T) {
+	caps := testScannerCapabilities.Clone()
+	caps.Platen = caps.Platen.Clone()
+	caps.Platen.Profiles = []SettingsProfile{
+		{
+			ColorModes:  generic.MakeBitset(ColorModeMono),
+			Depths:      testDepth,
+			CCDChannels: generic.MakeBitset(CCDChannelRed),
+			Resolutions: []Resolution{{600, 600}},
+		},
+		{
+			ColorModes:  generic.MakeBitset(ColorModeMono),
+			Depths:      testDepth,
+			CCDChannels: generic.MakeBitset(CCDChannelGreen),
+			Resolutions: []Resolution{{300, 300}},
+		},
+	}
+
+	for _, res := range []Resolution{{}, {300, 300}} {
+		req, err := caps.FillRequest(&ScannerRequest{Resolution: res})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if req.CCDChannel != CCDChannelGreen {
+			t.Errorf("resolution %s: expected green, got %s",
+				res, req.CCDChannel)
+		}
+		if err := caps.ValidateRequest(req); err != nil {
+			t.Errorf("resolution %s: filled request rejected: %v", res, err)
+		}
+	}
+}
