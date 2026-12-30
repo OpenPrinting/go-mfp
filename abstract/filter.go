@@ -13,6 +13,7 @@ import (
 	"image"
 	"image/color"
 	"io"
+	"sync"
 
 	"github.com/OpenPrinting/go-mfp/imgconv"
 )
@@ -27,6 +28,8 @@ type Filter struct {
 	input   Document            // Input document
 	opt     FilterOptions       // Filter options
 	curfile *filterDocumentFile // Current DocumentFile, nil if none
+	mu      sync.Mutex
+	closed  bool
 }
 
 // FilterOptions define image transformations, performed
@@ -81,6 +84,13 @@ func (filter *Filter) Resolution() Resolution {
 
 // Next returns the next [DocumentFile].
 func (filter *Filter) Next() (DocumentFile, error) {
+	filter.mu.Lock()
+	defer filter.mu.Unlock()
+
+	if filter.closed {
+		return nil, io.ErrClosedPipe
+	}
+
 	// Close current DocumentFile, if any
 	if filter.curfile != nil {
 		filter.curfile.close()
@@ -194,17 +204,26 @@ func (filter *Filter) Next() (DocumentFile, error) {
 		return nil, err
 	}
 
+	filter.curfile = file
 	return file, nil
 }
 
 // Close closes the Document. It implicitly closes the current
 // image being read.
 func (filter *Filter) Close() error {
+	filter.input.Close()
+	filter.mu.Lock()
+	defer filter.mu.Unlock()
+
+	if filter.closed {
+		return nil
+	}
+	filter.closed = true
+
 	if filter.curfile != nil {
 		filter.curfile.close()
 		filter.curfile = nil
 	}
-	filter.input.Close()
 	return nil
 }
 
@@ -218,6 +237,8 @@ type filterDocumentFile struct {
 	output   *bytes.Buffer  // Output stream buffer
 	encoder  imgconv.Writer // Image encoder; nil if closed
 	err      error          // Sticky error
+	mu       sync.Mutex
+	closed   bool
 }
 
 // Format returns the MIME type of the image format used by
@@ -232,6 +253,14 @@ func (file *filterDocumentFile) Format() string {
 // Read reads the document file content as a sequence of bytes.
 // It implements the [io.Reader] interface.
 func (file *filterDocumentFile) Read(buf []byte) (int, error) {
+	// First isolate the Read operation from any other operations
+	file.mu.Lock()
+	defer file.mu.Unlock()
+
+	if file.closed {
+		return 0, io.ErrClosedPipe
+	}
+
 	// Run filtering pipeline until we have some output data
 	for file.output.Len() == 0 && file.err == nil {
 		// Don't let buffer to grow indefinitely
@@ -264,8 +293,18 @@ func (file *filterDocumentFile) Read(buf []byte) (int, error) {
 
 // close closes the filterDocumentFile.
 func (file *filterDocumentFile) close() {
+	file.mu.Lock()
+	defer file.mu.Unlock()
+
+	if file.closed {
+		return
+	}
+
+	file.closed = true
+
 	file.pipeline.Close()
 	if file.encoder != nil {
 		file.encoder.Close()
+		file.encoder = nil
 	}
 }
