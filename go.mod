@@ -1,6 +1,6 @@
 module github.com/OpenPrinting/go-mfp
 
-go 1.21
+go 1.25.0
 
 require (
 	github.com/OpenPrinting/go-avahi v0.0.0-20261109164155-d24469cf24c8
@@ -19,5 +19,5 @@ require (
 require (
 	github.com/kr/text v0.2.0 // indirect
 	github.com/rogpeppe/go-internal v1.9.0 // indirect
-	golang.org/x/text v0.22.0 // indirect
+	golang.org/x/text v0.39.0 // indirect
 )
