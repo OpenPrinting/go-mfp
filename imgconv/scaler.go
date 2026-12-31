@@ -82,6 +82,9 @@ func (scl *scaler) NewRow() Row {
 // Read returns the next image [Row].
 // It returns the resulting row length, in pixels, or an error.
 func (scl *scaler) Read(row Row) (int, error) {
+	if scl.err != nil {
+		return 0, scl.err
+	}
 	if len(scl.ycoeffs) == 0 {
 		return 0, io.EOF // All rows processed
 	}
@@ -91,7 +94,10 @@ func (scl *scaler) Read(row Row) (int, error) {
 	D := scl.ycoeffs[0].D
 	for len(scl.ycoeffs) > 0 && scl.ycoeffs[0].D == D {
 		sc := scl.ycoeffs[0]
-		srow := scl.hstrow(sc.S)
+		srow, err := scl.hstrow(sc.S)
+		if err != nil {
+			return 0, err
+		}
 		scl.tmpout.MultiplyAccumulate(srow, sc.W)
 		scl.ycoeffs = scl.ycoeffs[1:]
 	}
@@ -104,8 +110,9 @@ func (scl *scaler) Close() {
 	scl.input.Close()
 }
 
-// hstrow returns the source row at y-position, relative to scl.input
-func (scl *scaler) hstrow(y int) RowFP {
+// hstrow returns the source row at y-position, relative to scl.input.
+// It returns an error if reading the required source row fails.
+func (scl *scaler) hstrow(y int) (RowFP, error) {
 	for scl.err == nil && scl.srcy < y {
 		_, scl.err = scl.input.Read(scl.tmpin)
 		if scl.err == nil {
@@ -117,7 +124,10 @@ func (scl *scaler) hstrow(y int) RowFP {
 		}
 	}
 
-	return scl.history[scl.srcy-y]
+	if scl.err != nil {
+		return nil, scl.err
+	}
+	return scl.history[scl.srcy-y], nil
 }
 
 // hstshift shifts (rotates) scaler.history, so the next row can
