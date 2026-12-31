@@ -27,6 +27,7 @@ type Filter struct {
 	input   Document            // Input document
 	opt     FilterOptions       // Filter options
 	curfile *filterDocumentFile // Current DocumentFile, nil if none
+	eof     bool                // No more output files
 }
 
 // FilterOptions define image transformations, performed
@@ -35,6 +36,9 @@ type FilterOptions struct {
 	// OutputFormat specified the MIME type of the output
 	// image. If set to "", the output format will be choosen
 	// automatically.
+	//
+	// If set to [imgconv.MIMETypePDF], all input files are
+	// combined into the single multi-page output file.
 	OutputFormat string
 
 	// Res requests image resampling into the specified resolution.
@@ -87,16 +91,61 @@ func (filter *Filter) Next() (DocumentFile, error) {
 		filter.curfile = nil
 	}
 
-	// Obtain next DocumentFile from the underlying source Document
-	input, err := filter.input.Next()
+	if filter.eof {
+		return nil, io.EOF
+	}
+
+	// Obtain next image from the underlying source Document
+	input, pipeline, model, err := filter.nextImage()
 	if err != nil {
 		return nil, err
 	}
 
+	// Create filterDocumentFile
+	file := &filterDocumentFile{
+		filter: filter,
+		input:  input,
+		output: &bytes.Buffer{},
+	}
+
+	if filter.opt.OutputFormat == imgconv.MIMETypePDF {
+		// The single output file consumes the entire input.
+		file.pdf = imgconv.NewPDFWriter(file.output)
+		filter.eof = true
+	}
+
+	// Create encoder
+	err = file.setImage(pipeline, model)
+	if err != nil {
+		pipeline.Close()
+		return nil, err
+	}
+
+	return file, nil
+}
+
+// nextImage obtains the next [DocumentFile] from the underlying source
+// [Document] and creates the filtering pipeline for its image.
+//
+// It returns the source DocumentFile, the pipeline and the [color.Model]
+// for the output image.
+func (filter *Filter) nextImage() (
+	DocumentFile, imgconv.Reader, color.Model, error) {
+
+	// Obtain next DocumentFile from the underlying source Document
+	input, err := filter.input.Next()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
 	// Create filtering pipeline
 	pipeline, err := imgconv.NewDetectReader(input)
+	if err == io.EOF {
+		// Don't confuse truncated image with the end of document
+		err = io.ErrUnexpectedEOF
+	}
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 
 	// Resample to resolution
@@ -163,38 +212,7 @@ func (filter *Filter) Next() (DocumentFile, error) {
 		}
 	}
 
-	// Create filterDocumentFile
-	file := &filterDocumentFile{
-		filter:   filter,
-		input:    input,
-		pipeline: pipeline,
-		row:      pipeline.NewRow(),
-		output:   &bytes.Buffer{},
-	}
-
-	// Create encoder
-	wid, hei := pipeline.Size()
-
-	switch filter.opt.OutputFormat {
-	default:
-		// FIXME
-		//
-		// For now, while not all image formats are implemented,
-		// we fallback to JPEG, as it is safe default. Later it will be fixed.
-		fallthrough
-
-	case imgconv.MIMETypeJPEG:
-		file.encoder, err = imgconv.NewJPEGWriter(file.output, wid, hei, model, 100)
-	case imgconv.MIMETypePNG:
-		file.encoder, err = imgconv.NewPNGWriter(file.output, wid, hei, model)
-	}
-
-	if err != nil {
-		pipeline.Close()
-		return nil, err
-	}
-
-	return file, nil
+	return input, pipeline, model, nil
 }
 
 // Close closes the Document. It implicitly closes the current
@@ -211,13 +229,84 @@ func (filter *Filter) Close() error {
 // filterDocumentFile represents the [DocumentFile] of the
 // filtered [Document].
 type filterDocumentFile struct {
-	filter   *Filter        // Back link to the Filter
-	input    DocumentFile   // Underlying DocumentFile
-	pipeline imgconv.Reader // Image data decoding/filtering pipeline
-	row      imgconv.Row    // Temporary Row for encoding
-	output   *bytes.Buffer  // Output stream buffer
-	encoder  imgconv.Writer // Image encoder; nil if closed
-	err      error          // Sticky error
+	filter   *Filter            // Back link to the Filter
+	input    DocumentFile       // Underlying DocumentFile
+	pipeline imgconv.Reader     // Image data decoding/filtering pipeline
+	row      imgconv.Row        // Temporary Row for encoding
+	output   *bytes.Buffer      // Output stream buffer
+	encoder  imgconv.Writer     // Image encoder; nil if closed
+	pdf      *imgconv.PDFWriter // PDF writer, nil if output is not PDF
+	err      error              // Sticky error
+}
+
+// setImage creates encoder for the image and makes it current.
+// In a case of error the file remains unchanged.
+func (file *filterDocumentFile) setImage(
+	pipeline imgconv.Reader, model color.Model) error {
+
+	var encoder imgconv.Writer
+	var err error
+
+	wid, hei := pipeline.Size()
+
+	switch file.filter.opt.OutputFormat {
+	default:
+		// FIXME
+		//
+		// For now, while not all image formats are implemented,
+		// we fallback to JPEG, as it is safe default. Later it will be fixed.
+		fallthrough
+
+	case imgconv.MIMETypeJPEG:
+		encoder, err = imgconv.NewJPEGWriter(file.output, wid, hei, model, 100)
+	case imgconv.MIMETypePNG:
+		encoder, err = imgconv.NewPNGWriter(file.output, wid, hei, model)
+	case imgconv.MIMETypePDF:
+		res := file.filter.Resolution()
+		encoder, err = file.pdf.NewPage(wid, hei,
+			res.XResolution, res.YResolution, model)
+	}
+
+	if err != nil {
+		return err
+	}
+
+	file.pipeline = pipeline
+	file.row = pipeline.NewRow()
+	file.encoder = encoder
+
+	return nil
+}
+
+// nextPage switches the PDF output to the next page.
+//
+// If there are no more pages, it finishes the PDF file and
+// returns [io.EOF].
+func (file *filterDocumentFile) nextPage() error {
+	input, pipeline, model, err := file.filter.nextImage()
+	if err == io.EOF {
+		err = file.pdf.Close()
+		if err == nil {
+			err = io.EOF
+		}
+		return err
+	}
+
+	if err != nil {
+		return err
+	}
+
+	prev := file.pipeline
+	err = file.setImage(pipeline, model)
+	if err != nil {
+		pipeline.Close()
+		return err
+	}
+
+	prev.Close()
+	file.input = input
+
+	return nil
 }
 
 // Format returns the MIME type of the image format used by
@@ -243,6 +332,14 @@ func (file *filterDocumentFile) Read(buf []byte) (int, error) {
 			if file.err == io.EOF {
 				err := file.encoder.Close()
 				file.encoder = nil
+
+				if err == nil && file.pdf != nil {
+					err = file.nextPage()
+					if err == nil {
+						file.err = nil
+						continue
+					}
+				}
 
 				if err != nil {
 					file.err = err

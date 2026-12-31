@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/OpenPrinting/go-mfp/abstract"
+	"github.com/OpenPrinting/go-mfp/imgconv"
 	"github.com/OpenPrinting/go-mfp/internal/assert"
 	"github.com/OpenPrinting/go-mfp/internal/testutils"
 	"github.com/OpenPrinting/go-mfp/transport"
@@ -46,9 +47,9 @@ func TestClient(t *testing.T) {
 		},
 		PlatenImage: testutils.Images.PNG5100x7016,
 		ADFImages: [][]byte{
-			testutils.Images.PNG5100x7016,
-			testutils.Images.PNG5100x7016,
-			testutils.Images.PNG5100x7016,
+			testutils.Images.PNG100x75rgb8,
+			testutils.Images.PNG100x75rgb8,
+			testutils.Images.PNG100x75rgb8,
 		},
 	}
 
@@ -96,41 +97,16 @@ func TestClient(t *testing.T) {
 			ScannerIdle, status.State)
 	}
 
-	// Test Client.Scan
-	rq := ScanSettings{
-		Version:     caps.Version,
-		InputSource: optional.New(InputFeeder),
-		XResolution: optional.New(s.Resolution.XResolution),
-		YResolution: optional.New(s.Resolution.YResolution),
-	}
-
-	job, _, err := clnt.Scan(context.TODO(), rq)
-	if err != nil {
-		t.Errorf("Client.Scan: %s", err)
+	// Test Client.Scan with different document formats
+	job := testClientScan(t, clnt, s, "image/jpeg", len(s.ADFImages))
+	if job == "" {
 		return
 	}
 
-	// Fetch scanned images
-	images := 0
-	for err == nil {
-		var doc io.ReadCloser
-		doc, _, err = clnt.NextDocument(context.TODO(), job)
-		if doc != nil {
-			images++
-			defer doc.Close()
-		}
-
-		if err != nil && err != io.EOF {
-			t.Errorf("Client.NextDocument: %s", err)
-			return
-		}
-	}
-
-	if images != len(s.ADFImages) {
-		t.Errorf("Client.NextDocument:\n"+
-			"images expected: %d\n"+
-			"images present: %d\n",
-			len(s.ADFImages), images)
+	// PDF combines all pages into the single file
+	job = testClientScan(t, clnt, s, "application/pdf", 1)
+	if job == "" {
+		return
 	}
 
 	// Test Client.Cancel
@@ -139,4 +115,67 @@ func TestClient(t *testing.T) {
 		t.Errorf("Client.Scan: %s", err)
 		return
 	}
+}
+
+// testClientScan scans from ADF in the specified format and verifies
+// count of returned files and their format.
+//
+// It returns the JobUri or "" in a case of error.
+func testClientScan(t *testing.T, clnt *Client, s *abstract.VirtualScanner,
+	format string, expected int) string {
+
+	t.Helper()
+
+	rq := ScanSettings{
+		Version:        DefaultVersion,
+		InputSource:    optional.New(InputFeeder),
+		XResolution:    optional.New(200),
+		YResolution:    optional.New(200),
+		DocumentFormat: optional.New(format),
+	}
+
+	job, _, err := clnt.Scan(context.TODO(), rq)
+	if err != nil {
+		t.Errorf("Client.Scan: %s", err)
+		return ""
+	}
+
+	// Fetch scanned files
+	files := 0
+	for err == nil {
+		var doc io.ReadCloser
+		doc, _, err = clnt.NextDocument(context.TODO(), job)
+		if doc != nil {
+			files++
+
+			data, err := io.ReadAll(doc)
+			doc.Close()
+			if err != nil {
+				t.Errorf("Client.NextDocument: %s", err)
+				return ""
+			}
+
+			mime := imgconv.MIMETypeDetect(data)
+			if mime != format {
+				t.Errorf("Client.NextDocument:\n"+
+					"format expected: %s\n"+
+					"format present:  %s\n",
+					format, mime)
+			}
+		}
+
+		if err != nil && err != io.EOF {
+			t.Errorf("Client.NextDocument: %s", err)
+			return ""
+		}
+	}
+
+	if files != expected {
+		t.Errorf("Client.NextDocument: %s:\n"+
+			"files expected: %d\n"+
+			"files present:  %d\n",
+			format, expected, files)
+	}
+
+	return job
 }
