@@ -21,6 +21,7 @@ import (
 	"github.com/OpenPrinting/go-mfp/abstract"
 	"github.com/OpenPrinting/go-mfp/discovery"
 	"github.com/OpenPrinting/go-mfp/discovery/dnssd"
+	"github.com/OpenPrinting/go-mfp/discovery/wsdd"
 	"github.com/OpenPrinting/go-mfp/internal/env"
 	"github.com/OpenPrinting/go-mfp/internal/testutils"
 	"github.com/OpenPrinting/go-mfp/log"
@@ -71,7 +72,7 @@ func simulate(ctx context.Context, model *modeling.Model,
 		s.ScanCaps = wsdcaps.ToAbstract()
 
 		handler := model.NewWSDServer(&s)
-		mux.Add("/WSScan", handler)
+		mux.Add(wsdScannerPath, handler)
 	}
 
 	// Add IPP scanner
@@ -171,6 +172,23 @@ func simulate(ctx context.Context, model *modeling.Model,
 			pub := dnssd.NewPublisher(ctx, dnssddev)
 			defer pub.Close()
 		}
+
+		// Start WS-Discovery advertising. Like DNS-SD, it is only
+		// visible at the local host.
+		wsddev := wsdDevice(model, ports.HTTPPort)
+		if wsddev != nil && ports.HTTPListener != nil {
+			mux.Add(wsddev.MetadataPath,
+				wsdd.NewMetadataServer(*wsddev))
+
+			pub, err := wsdd.NewPublisher(ctx, *wsddev,
+				wsdd.PublisherOptions{LocalOnly: true})
+			if err == nil {
+				defer pub.Close()
+			} else {
+				// Everything else still works
+				log.Warning(ctx, "WS-Discovery: %s", err)
+			}
+		}
 	} else {
 		desc := model.GetUSBDeviceDescriptor()
 
@@ -203,7 +221,7 @@ func simulate(ctx context.Context, model *modeling.Model,
 			if wsdcaps != nil {
 				runner.WSDName = "Virtual MFP Scanner"
 				runner.WSDPort = httpport
-				runner.WSDPath = "/WSScan"
+				runner.WSDPath = wsdScannerPath
 			}
 
 			if model.GetIPPPrinterAttrs() != nil {
