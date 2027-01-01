@@ -16,13 +16,14 @@ const abstractServerJobHistorySize = 10
 
 // jobInfo holds the server-side state for a single scan job.
 type jobInfo struct {
-	jobID          int
-	jobToken       string
-	state          JobState
-	scanTicket     ScanTicket
-	scansCompleted int
-	createdTime    time.Time
-	completedTime  time.Time
+	jobID            int
+	jobToken         string
+	state            JobState
+	scanTicket       ScanTicket
+	imagesToTransfer int // 0 if not limited
+	scansCompleted   int
+	createdTime      time.Time
+	completedTime    time.Time
 }
 
 // jobList is a bounded list of [jobInfo] entries.
