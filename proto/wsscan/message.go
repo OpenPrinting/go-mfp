@@ -111,6 +111,12 @@ func decodeMessageXML(root xmldoc.Element) (msg Message, err error) {
 	case ActGetActiveJobsResponse:
 		v, e := decodeGetActiveJobsResponse(child)
 		msg.Body, err = &v, e
+	case ActGetJobElements:
+		v, e := decodeGetJobElementsRequest(child)
+		msg.Body, err = &v, e
+	case ActGetJobElementsResponse:
+		v, e := decodeGetJobElementsResponse(child)
+		msg.Body, err = &v, e
 	case ActGetJobHistory:
 		msg.Body = &GetJobHistoryRequest{}
 	case ActGetJobHistoryResponse:
