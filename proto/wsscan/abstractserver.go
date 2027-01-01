@@ -326,11 +326,12 @@ func (srv *AbstractServer) handleCreateScanJobRequest(
 	jobToken := uuid.Random().URN()
 
 	srv.jobs.put(jobInfo{
-		jobID:       jobID,
-		jobToken:    jobToken,
-		state:       JobStateProcessing,
-		scanTicket:  finalTicket,
-		createdTime: time.Now(),
+		jobID:            jobID,
+		jobToken:         jobToken,
+		state:            JobStateProcessing,
+		scanTicket:       finalTicket,
+		imagesToTransfer: req.ScanTicket.imagesToTransfer(),
+		createdTime:      time.Now(),
 	})
 
 	srv.status.ScannerState = Processing
@@ -372,16 +373,26 @@ func (srv *AbstractServer) handleRetrieveImageRequest(
 		return nil, err
 	}
 
+	image := io.NopCloser(file)
+
 	// Increment scansCompleted for this job
 	srv.lock.Lock()
 	if j := srv.jobs.get(req.JobID); j != nil {
 		j.scansCompleted++
+
+		// Client will not ask for more images, so the job
+		// must be finished when the last one is sent.
+		if j.scansCompleted == j.imagesToTransfer {
+			image = &lastImage{file, func(state JobState) {
+				srv.finish(req.JobID, state)
+			}}
+		}
 	}
 	srv.lock.Unlock()
 
 	return &RetrieveImageResponse{
 		ScanData:    ScanData{ContentID: uuid.Random().String()},
-		Image:       io.NopCloser(file),
+		Image:       image,
 		ContentType: file.Format(),
 	}, nil
 }
@@ -457,11 +468,47 @@ func jobSummaryFrom(j jobInfo) JobSummary {
 	}
 }
 
+// lastImage wraps the last image of the job. It finishes the job when
+// image is completely read or closed.
+//
+// The job is finished before the client receives the end of the image,
+// so client can start a new job immediately.
+type lastImage struct {
+	io.Reader                // Underlying image
+	finish    func(JobState) // Finishes the job
+}
+
+// Read reads the image and finishes the job at the end.
+func (image *lastImage) Read(buf []byte) (int, error) {
+	n, err := image.Reader.Read(buf)
+	switch {
+	case err == io.EOF:
+		image.finish(JobStateCompleted)
+	case err != nil:
+		image.finish(JobStateAborted)
+	}
+	return n, err
+}
+
+// Close closes the image. If image is not completely read,
+// the job is aborted.
+func (image *lastImage) Close() error {
+	image.finish(JobStateAborted)
+	return nil
+}
+
 // finish closes the current document, updates the job state, and
 // resets the server to idle.
+//
+// If job is already finished, it does nothing.
 func (srv *AbstractServer) finish(jobID int, state JobState) {
 	srv.lock.Lock()
 	defer srv.lock.Unlock()
+
+	job := srv.jobs.get(jobID)
+	if job == nil || job.state != JobStateProcessing {
+		return
+	}
 
 	if srv.document != nil {
 		srv.document.Close()
@@ -470,10 +517,8 @@ func (srv *AbstractServer) finish(jobID int, state JobState) {
 
 	srv.status.ScannerState = Idle
 
-	if j := srv.jobs.get(jobID); j != nil {
-		j.state = state
-		j.completedTime = time.Now()
-	}
+	job.state = state
+	job.completedTime = time.Now()
 }
 
 // sendSOAPResponse wraps a response body in a SOAP envelope and sends it.

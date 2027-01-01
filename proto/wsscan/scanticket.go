@@ -84,3 +84,10 @@ func decodeScanTicket(root xmldoc.Element) (st ScanTicket, err error) {
 
 	return st, nil
 }
+
+// imagesToTransfer returns the number of images requested by client.
+// It returns 0, if this number is not limited.
+func (st ScanTicket) imagesToTransfer() int {
+	dp := optional.Get(st.DocumentParameters)
+	return optional.Get(dp.ImagesToTransfer).Val
+}
