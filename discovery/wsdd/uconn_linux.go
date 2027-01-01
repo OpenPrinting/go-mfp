@@ -68,3 +68,16 @@ func (uc *uconn) sysSetSockOptIP6() error {
 		return nil
 	})
 }
+
+// sysSetMulticastLocal prevents outgoing multicasts from leaving
+// this host. They are still delivered to local receivers.
+func (uc *uconn) sysSetMulticastLocal() error {
+	return uc.control(func(fd int) error {
+		if uc.Is4() {
+			return syscall.SetsockoptInt(fd, syscall.IPPROTO_IP,
+				syscall.IP_MULTICAST_TTL, 0)
+		}
+		return syscall.SetsockoptInt(fd, syscall.IPPROTO_IPV6,
+			syscall.IPV6_MULTICAST_HOPS, 0)
+	})
+}

@@ -27,4 +27,7 @@ var (
 	// Response size limit for the metadata Get request (to mitigate
 	// possible DOS attack)
 	wsddMetadataGetMaxResponse = 65536
+
+	// Size limit for the received metadata Get request
+	wsddMetadataGetMaxRequest = 65536
 )
