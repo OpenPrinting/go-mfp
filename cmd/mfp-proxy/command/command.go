@@ -22,6 +22,7 @@ import (
 	"github.com/OpenPrinting/go-mfp/log/trace"
 	"github.com/OpenPrinting/go-mfp/proto/escl"
 	"github.com/OpenPrinting/go-mfp/proto/ipp"
+	"github.com/OpenPrinting/go-mfp/proto/wsscan"
 	"github.com/OpenPrinting/go-mfp/transport"
 )
 
@@ -192,6 +193,7 @@ func cmdProxyHandler(ctx context.Context, inv *argv.Invocation) error {
 	// Create and populate the PathMux
 	runner := env.Runner{
 		ESCLName: "Virtual MFP Scanner",
+		WSDName:  "Virtual MFP Scanner",
 	}
 
 	mux := transport.NewPathMux()
@@ -217,7 +219,11 @@ func cmdProxyHandler(ctx context.Context, inv *argv.Invocation) error {
 			runner.ESCLPath = m.localPath
 
 		case protoWSD:
-			return errors.New("WSD proxy not implemented")
+			proxy := wsscan.NewProxy(m.localPath, m.targetURL)
+			mux.Add(m.localPath, proxy)
+
+			runner.WSDPort = portnum
+			runner.WSDPath = m.localPath
 		}
 	}
 
