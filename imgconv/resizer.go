@@ -127,8 +127,8 @@ func (rsz *resizer) Read(row Row) (int, error) {
 	// constructor and the fact that source and destination rows
 	// do overlap already checked by the preceding lines of code.
 	if rsz.tmp == nil {
-		l := -rsz.rect.Min.X
-		r := generic.Min(srcWid, rsz.rect.Max.X) - rsz.rect.Min.X
+		l := generic.Min(-rsz.rect.Min.X, wid)
+		r := generic.Min(generic.Min(srcWid, rsz.rect.Max.X)-rsz.rect.Min.X, wid)
 
 		_, err := rsz.input.Read(row.Slice(l, r))
 		if err != nil {

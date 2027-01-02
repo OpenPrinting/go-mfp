@@ -411,3 +411,22 @@ func TestResizerErrors(t *testing.T) {
 		reader.Close()
 	}
 }
+
+func TestResizerNarrowRow(t *testing.T) {
+	reader, err := NewPNGReader(bytes.NewReader(testutils.Images.PNG100x75rgb8))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resizer := NewResizer(reader, image.Rect(-10, 0, 90, 75))
+	defer resizer.Close()
+
+	narrow := NewRow(resizer.ColorModel(), 5)
+	n, err := resizer.Read(narrow)
+	if err != nil {
+		t.Fatalf("Read with narrow row failed: %v", err)
+	}
+	if n != 5 {
+		t.Fatalf("got %d pixels, want 5", n)
+	}
+}
