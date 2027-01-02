@@ -209,13 +209,14 @@ func (proxy *Proxy) doResponse(query *transport.ServerQuery,
 	rsp *http.Response, xlat *proxyMsgXlat) error {
 
 	// Fetch IPP response message
-	body := rsp.Body
+	origBody := rsp.Body
+	defer origBody.Close()
 
 	var msg goipp.Message
 	var consumed transport.DiscardCounter
 
 	ops := goipp.DecoderOptions{EnableWorkarounds: true}
-	err := msg.DecodeEx(io.TeeReader(body, &consumed), ops)
+	err := msg.DecodeEx(io.TeeReader(origBody, &consumed), ops)
 	if err != nil {
 		return err
 	}
@@ -228,9 +229,15 @@ func (proxy *Proxy) doResponse(query *transport.ServerQuery,
 		log.Object(ctx, log.LevelDebug, 4, chg)
 	}
 
-	// Replace http.Response body
+	// Replace http.Response body while preserving the original Closer
 	msg2bytes, _ := msg2.EncodeBytes()
-	body = io.NopCloser(io.MultiReader(bytes.NewReader(msg2bytes), body))
+	body := io.ReadCloser(struct {
+		io.Reader
+		io.Closer
+	}{
+		Reader: io.MultiReader(bytes.NewReader(msg2bytes), origBody),
+		Closer: origBody,
+	})
 
 	// Adjust rsp.ContentLength
 	if rsp.ContentLength >= 0 {
