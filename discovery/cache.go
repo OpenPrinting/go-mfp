@@ -80,13 +80,13 @@ func (c *cache) Export() []*Device {
 		return devices
 	}
 
-	// Re-generate the output
+	// Re-generate the output. It modifies units, so give it copies.
 	units := make([]*unit, 0, len(c.entries))
 	ttl := time.Now().Add(365 * 24 * time.Hour) // Far in a future
 
 	for _, ent := range c.entries {
 		if ent.ready() {
-			units = append(units, ent.unit)
+			units = append(units, ent.unit.Clone())
 			if ent.stagingInProgress() {
 				ttl = timeEarliest(ttl, ent.stagingDoneAt)
 			}
@@ -314,9 +314,10 @@ func (ent *cacheEnt) ready() bool {
 }
 
 // snapshot makes a snapshot from the cache entry.
+// The cache entry itself is not modified.
 func (ent *cacheEnt) snapshot() (un *unit, ok bool) {
 	if ent.hasParams {
-		un = ent.unit
+		un = ent.unit.Clone()
 		un.Endpoints = endpointsMerge(un.Endpoints,
 			ent.stagingEndpoints)
 		if len(un.Endpoints) > 0 {

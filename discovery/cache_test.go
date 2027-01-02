@@ -12,6 +12,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/OpenPrinting/go-mfp/util/uuid"
 )
 
 // TestOutputCachedTTL checks that output.Cached returns the cached
@@ -54,5 +56,58 @@ func TestCacheExportUsesCachedOutput(t *testing.T) {
 	c.AddUnit(&EventAddUnit{ID: UnitID{DNSSDName: "test"}})
 	if c.out.Cached() != nil {
 		t.Errorf("cached output is not invalidated by AddUnit")
+	}
+}
+
+// TestCacheExportKeepsEntries checks that exporting the cached data
+// doesn't modify cache entries, so endpoints deleted afterwards don't
+// stay in the output.
+func TestCacheExportKeepsEntries(t *testing.T) {
+	id := UnitID{
+		DNSSDName: "test",
+		Backend:   mockBackend{},
+		UUID:      uuid.Random(),
+		SvcType:   ServicePrinter,
+		SvcProto:  ServiceIPP,
+	}
+
+	// The same printer, seen over IP4 and IP6
+	id4, id6 := id, id
+	id4.Variant, id6.Variant = "ip4", "ip6"
+
+	endpoints := map[UnitID][]string{
+		id4: {"ipp://192.168.1.100/ipp/print"},
+		id6: {"ipp://[fd00::100]/ipp/print"},
+	}
+
+	tests := []struct {
+		name              string
+		stabilizationTime time.Duration
+		export            func(c *cache) []*Device
+	}{
+		{"Export", 0, (*cache).Export},
+		{"Snapshot", time.Hour, (*cache).Snapshot},
+	}
+
+	for _, test := range tests {
+		c := newCache(context.Background(), 0, test.stabilizationTime)
+		for id, ep := range endpoints {
+			c.AddUnit(&EventAddUnit{ID: id})
+			c.SetPrinterParameters(&EventPrinterParameters{ID: id})
+			c.AddEndpoint(&EventAddEndpoint{ID: id, Endpoints: ep})
+		}
+
+		if n := len(test.export(c)); n != 1 {
+			t.Errorf("%s: %d devices found, expected 1", test.name, n)
+		}
+
+		for id, ep := range endpoints {
+			c.DelEndpoint(&EventDelEndpoint{ID: id, Endpoints: ep})
+		}
+
+		for _, dev := range test.export(c) {
+			t.Errorf("%s: deleted endpoints still present: %s",
+				test.name, dev.PrintUnits[0].Endpoints)
+		}
 	}
 }

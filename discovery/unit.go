@@ -57,6 +57,16 @@ type unit struct {
 	Addrs           []netip.Addr // Addresses that unit use
 }
 
+// Clone makes a copy of the unit, which can be modified without
+// affecting the original.
+func (un *unit) Clone() *unit {
+	un2 := *un
+	un2.TXT = generic.CopySlice(un.TXT)
+	un2.Endpoints = generic.CopySlice(un.Endpoints)
+	un2.Addrs = generic.CopySlice(un.Addrs)
+	return &un2
+}
+
 // Merge merges two units
 func (un *unit) Merge(un2 *unit) {
 	un.Endpoints = endpointsMerge(un.Endpoints, un2.Endpoints)
